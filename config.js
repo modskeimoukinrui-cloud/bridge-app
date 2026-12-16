@@ -5,7 +5,7 @@ window.BRIDGE_CONFIG = Object.freeze({
   woffId: '4MdBbYPoqg73mf8PmdXWbQ',
   // 試験用 GAS の接続先（g-2 の試験用。本番のものではない）
   gasUrl: 'https://script.google.com/macros/s/AKfycbwpbFlX7il85MwlU_wqMf_rq6P2swhZ_JZ56XltvqEGFkbHMf0j4TE1aMSzOJfEDCjxlA/exec', // scan-allow: 試験用GASのアドレス（g-2）
-  // 外部ブラウザでのログインに使う権限（openid を付けたアプリでは指定が必要）
-  scope: 'openid user.read',
+  // 外部ブラウザでのログインに使う権限（アプリで選んだ user.read だけ。openid は外部ブラウザで使えなかったため外した）
+  scope: 'user.read',
   redirectUri: 'https://modskeimoukinrui-cloud.github.io/bridge-app/',
 });
