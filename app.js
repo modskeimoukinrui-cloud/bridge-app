@@ -61,7 +61,15 @@
     try {
       await woff.init({ woffId: C.woffId, scope: C.scope });
     } catch (e) {
-      show('step', '初期化に失敗しました（' + ((e && e.code) || 'error') + '）');
+      const code = (e && e.code) || 'error';
+      if (code === 'UNAUTHORIZED') {
+        // 外部ブラウザで LINE WORKS にログインしていないとき（公式資料：ログインができない場合）。
+        // 自動では移らず、ボタンで移る（ログイン画面との行き来が繰り返されないように）。
+        show('step', 'LINE WORKS へのログインが必要です。下のボタンを押してください');
+        $('login').hidden = false;
+        return;
+      }
+      show('step', '初期化に失敗しました（' + code + '）');
       return;
     }
     const inClient = woff.isInClient();
@@ -102,6 +110,17 @@
       show('step', '終わりました');
     }
   }
+
+  $('login').addEventListener('click', () => {
+    $('login').disabled = true;
+    show('step', 'LINE WORKS のログイン画面に移ります…');
+    try {
+      woff.login({ scope: C.scope, redirectUri: C.redirectUri });
+    } catch (e) {
+      show('step', 'ログイン画面に移れませんでした（' + ((e && e.code) || 'error') + '）');
+      $('login').disabled = false;
+    }
+  });
 
   $('check').addEventListener('click', async () => {
     if (!session) return;

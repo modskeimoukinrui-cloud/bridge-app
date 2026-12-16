@@ -7,5 +7,7 @@ dl { display: grid; grid-template-columns: 8.5em 1fr; gap: 8px 12px; background:
 dt { color: #57606a; }
 dd { margin: 0; font-weight: 600; word-break: break-all; }
 button { width: 100%; padding: 12px; font-size: 1rem; border-radius: 8px; border: 1px solid #1f6feb; background: #1f6feb; color: #fff; }
+button[hidden] { display: none; }
+#login { margin: 4px 0 8px; }
 button:disabled { background: #d0d7de; border-color: #d0d7de; color: #57606a; }
 .warn { color: #cf222e; font-size: 0.85rem; }
