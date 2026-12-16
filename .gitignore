@@ -1,0 +1,15 @@
+# GAS のコードや鍵は、このリポジトリに入れない
+*.gs
+.clasp.json
+appsscript.json
+secrets/
+.env*
+# 表計算・文書の書き出しを入れない
+*.xlsx
+*.xlsm
+*.xls
+*.csv
+*.tsv
+*.docx
+*.pdf
+.DS_Store

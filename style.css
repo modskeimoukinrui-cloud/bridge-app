@@ -1,0 +1,11 @@
+body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; background: #f6f7f9; color: #1f2328; }
+main { max-width: 480px; margin: 0 auto; padding: 24px 16px; }
+h1 { font-size: 1.4rem; margin: 0 0 4px; }
+.note { font-size: 0.85rem; color: #57606a; margin: 0 0 16px; }
+.step { font-size: 0.95rem; min-height: 1.4em; }
+dl { display: grid; grid-template-columns: 8.5em 1fr; gap: 8px 12px; background: #fff; border: 1px solid #d0d7de; border-radius: 8px; padding: 14px; margin: 12px 0 16px; }
+dt { color: #57606a; }
+dd { margin: 0; font-weight: 600; word-break: break-all; }
+button { width: 100%; padding: 12px; font-size: 1rem; border-radius: 8px; border: 1px solid #1f6feb; background: #1f6feb; color: #fff; }
+button:disabled { background: #d0d7de; border-color: #d0d7de; color: #57606a; }
+.warn { color: #cf222e; font-size: 0.85rem; }

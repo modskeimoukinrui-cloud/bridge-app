@@ -1,0 +1,122 @@
+// Bridge ログインの試験（g-2）
+// ・表示は textContent だけを使う（HTML として入れない）
+// ・通行証は変数にだけ持つ（保存しない・画面に出さない）
+// ・表示名などの個人の情報は、画面にも出さない
+'use strict';
+(function () {
+  const C = window.BRIDGE_CONFIG;
+  const $ = (id) => document.getElementById(id);
+  const show = (id, text) => { $(id).textContent = text; };
+  let session = null;
+
+  const STATUS_TEXT = {
+    allowed: '許可（ログインできました）',
+    pending: '登録待ち（管理者の許可を待っています）',
+    stopped: '停止（使えません。管理者に連絡してください）',
+  };
+  const ERROR_TEXT = {
+    unauthorized: '本人を確かめられませんでした',
+    rate_limited: '回数が多すぎます。少し待ってからやり直してください',
+    not_configured: 'サーバーの設定が終わっていません',
+    bad_request: '送った内容の形が正しくありません',
+    expired: '通行証の期限が切れました',
+    forbidden: '許可されていません',
+    server_error: 'サーバーで問題が起きました',
+  };
+
+  // CSP で止められたものがあれば、どの種類のどこか（ホスト名だけ）を出す
+  document.addEventListener('securitypolicyviolation', (e) => {
+    let host = '';
+    try { host = new URL(e.blockedURI).host; } catch (_) { host = String(e.blockedURI || '').slice(0, 20); }
+    show('csp', '読み込みが止められました：' + e.effectiveDirective + ' ' + host);
+  });
+
+  function fmtTime(ms) {
+    const d = new Date(ms);
+    const p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '/' + p(d.getMonth() + 1) + '/' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  async function callGas(body) {
+    const r = await fetch(C.gasUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(body),
+      redirect: 'follow',
+      credentials: 'omit',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+    });
+    if (!r.ok) throw new Error('http ' + r.status);
+    return r.json();
+  }
+
+  function errText(res) {
+    if (res && res.status && STATUS_TEXT[res.status]) return STATUS_TEXT[res.status];
+    return (res && ERROR_TEXT[res.error]) || 'うまくいきませんでした';
+  }
+
+  async function start() {
+    show('step', 'LINE WORKS につないでいます…');
+    try {
+      await woff.init({ woffId: C.woffId, scope: C.scope });
+    } catch (e) {
+      show('step', '初期化に失敗しました（' + ((e && e.code) || 'error') + '）');
+      return;
+    }
+    const inClient = woff.isInClient();
+    show('env', inClient ? 'LINE WORKS アプリの中' : 'ブラウザ（パソコンなど）');
+
+    if (!inClient && !woff.isLoggedIn()) {
+      show('step', 'LINE WORKS のログイン画面に移ります…');
+      woff.login({ scope: C.scope, redirectUri: C.redirectUri });
+      return;
+    }
+
+    // 初期化が終わったら、アドレス欄に残るトークンなどの情報を消す
+    try { history.replaceState(null, '', location.pathname); } catch (_) { /* そのまま */ }
+
+    const token = woff.getAccessToken();
+    if (!token) {
+      show('step', 'LINE WORKS のトークンを受け取れませんでした');
+      return;
+    }
+
+    show('step', '本人を確かめています…');
+    let res;
+    try {
+      res = await callGas({ action: 'login', lwToken: token });
+    } catch (_) {
+      show('step', 'つながりません。通信の状態を確かめてください');
+      return;
+    }
+    if (res && res.ok && typeof res.session === 'string') {
+      session = res.session;
+      show('result', STATUS_TEXT.allowed);
+      show('expires', fmtTime(res.expiresAt));
+      show('role', res.role === 'admin' ? '管理者' : '一般');
+      show('step', '終わりました');
+      $('check').disabled = false;
+    } else {
+      show('result', errText(res));
+      show('step', '終わりました');
+    }
+  }
+
+  $('check').addEventListener('click', async () => {
+    if (!session) return;
+    show('checkResult', '確かめています…');
+    try {
+      const res = await callGas({ action: 'session', session: session });
+      if (res && res.ok) {
+        show('checkResult', '有効です（期限 ' + fmtTime(res.expiresAt) + '）');
+      } else {
+        show('checkResult', '無効です：' + errText(res));
+      }
+    } catch (_) {
+      show('checkResult', 'つながりません');
+    }
+  });
+
+  window.addEventListener('load', start);
+})();
