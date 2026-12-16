@@ -28,7 +28,20 @@
   document.addEventListener('securitypolicyviolation', (e) => {
     let host = '';
     try { host = new URL(e.blockedURI).host; } catch (_) { host = String(e.blockedURI || '').slice(0, 20); }
+    if (host === 'torimochi.line-apps.com') return; // SDK の利用統計の画像（止めたままでよい）
     show('csp', '読み込みが止められました：' + e.effectiveDirective + ' ' + host);
+  });
+
+  // SDK のエラーを、トークンなどを含まない短い形で出す（コードと、説明の先頭だけ）
+  function errInfo(e) {
+    const code = (e && e.code) || 'error';
+    let msg = String((e && e.message) || '').replace(/[A-Za-z0-9_\-.]{24,}/g, '…').slice(0, 80);
+    return msg ? code + '：' + msg : code;
+  }
+  // woff.login は失敗を投げずに終わることがあるので、拾えなかった失敗もここで出す
+  window.addEventListener('unhandledrejection', (ev) => {
+    show('step', '止まりました（' + errInfo(ev.reason) + '）');
+    $('login').disabled = false;
   });
 
   function fmtTime(ms) {
@@ -65,11 +78,11 @@
       if (code === 'UNAUTHORIZED') {
         // 外部ブラウザで LINE WORKS にログインしていないとき（公式資料：ログインができない場合）。
         // 自動では移らず、ボタンで移る（ログイン画面との行き来が繰り返されないように）。
-        show('step', 'LINE WORKS へのログインが必要です。下のボタンを押してください');
+        show('step', 'LINE WORKS へのログインが必要です。下のボタンを押してください（' + errInfo(e) + '）');
         $('login').hidden = false;
         return;
       }
-      show('step', '初期化に失敗しました（' + code + '）');
+      show('step', '初期化に失敗しました（' + errInfo(e) + '）');
       return;
     }
     const inClient = woff.isInClient();
@@ -117,7 +130,7 @@
     try {
       woff.login({ scope: C.scope, redirectUri: C.redirectUri });
     } catch (e) {
-      show('step', 'ログイン画面に移れませんでした（' + ((e && e.code) || 'error') + '）');
+      show('step', 'ログイン画面に移れませんでした（' + errInfo(e) + '）');
       $('login').disabled = false;
     }
   });
