@@ -1,7 +1,8 @@
-// Bridge ログインの試験（g-2）
+// Bridge ログインの試験（g-2）と、一覧の読み込みの試験（g-4）
 // ・表示は textContent だけを使う（HTML として入れない）
 // ・通行証は変数にだけ持つ（保存しない・画面に出さない）
 // ・表示名などの個人の情報は、画面にも出さない
+// ・g-4：一覧は件数だけを出す。中身は画面に出さず、数えたら捨てる
 'use strict';
 (function () {
   const C = window.BRIDGE_CONFIG;
@@ -118,6 +119,7 @@
       show('role', res.role === 'admin' ? '管理者' : '一般');
       show('step', '終わりました');
       $('check').disabled = false;
+      $('boot').disabled = false;
     } else {
       show('result', errText(res));
       show('step', '終わりました');
@@ -147,6 +149,26 @@
       }
     } catch (_) {
       show('checkResult', 'つながりません');
+    }
+  });
+
+  $('boot').addEventListener('click', async () => {
+    if (!session) return;
+    show('bootResult', '読み込んでいます…');
+    const t0 = performance.now();
+    try {
+      const res = await callGas({ action: 'bootstrap', session: session });
+      const sec = ((performance.now() - t0) / 1000).toFixed(1);
+      if (res && res.ok && Array.isArray(res.facilities) && Array.isArray(res.timeline)) {
+        const f = res.facilities.length;
+        const tl = res.timeline.length;
+        const mine = res.timeline.filter((x) => x && x.mine === true).length;
+        show('bootResult', '施設 ' + f + '件・投稿 ' + tl + '件（うち自分の投稿 ' + mine + '件）・' + sec + '秒');
+      } else {
+        show('bootResult', '読み込めません：' + errText(res));
+      }
+    } catch (_) {
+      show('bootResult', 'つながりません');
     }
   });
 
