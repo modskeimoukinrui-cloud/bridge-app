@@ -14,7 +14,7 @@
 <body>
 <main>
   <h1>Bridge</h1>
-  <p class="note">ログインと読み込みの試験用のページです。施設の情報は件数だけを表示します。</p>
+  <p class="note">ログイン・読み込み・書き込みの試験用のページです。施設の情報は件数と ID だけを表示します。</p>
 
   <p id="step" class="step">準備しています…</p>
   <button id="login" type="button" hidden>LINE WORKS にログインする</button>
@@ -31,6 +31,18 @@
 
   <button id="boot" type="button" disabled>一覧を読み込む（件数だけ）</button>
   <p id="bootResult" class="step"></p>
+
+  <h2>書き込みの試験（試験用の写しにだけ書きます）</h2>
+  <p class="note">決まった内容だけを送ります。先に「一覧を読み込む」を押すと、前に作った試験施設・試験投稿を探します。</p>
+  <p id="tState" class="step"></p>
+  <button id="tAdd" type="button" disabled>試験施設を追加する</button>
+  <button id="tPost" type="button" disabled>試験投稿をする</button>
+  <button id="tDel" type="button" disabled>自分の試験投稿を消す</button>
+  <button id="tUpd" type="button" disabled>試験施設の空床を更新する（満床と空きありを交互に）</button>
+  <button id="tClose" type="button" disabled>試験施設を廃止にする</button>
+  <button id="tOpen" type="button" disabled>試験施設を復活する</button>
+  <button id="tOld" type="button" disabled>以前の投稿を消そうとする（一般の役割だけ・断られるはず）</button>
+  <p id="tResult" class="step"></p>
 
   <p id="csp" class="warn"></p>
 </main>

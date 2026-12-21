@@ -1,8 +1,10 @@
-// Bridge ログインの試験（g-2）と、一覧の読み込みの試験（g-4）
+// Bridge ログインの試験（g-2）、一覧の読み込みの試験（g-4）、書き込みの試験（g-5a）
 // ・表示は textContent だけを使う（HTML として入れない）
 // ・通行証は変数にだけ持つ（保存しない・画面に出さない）
 // ・表示名などの個人の情報は、画面にも出さない
 // ・g-4：一覧は件数だけを出す。中身は画面に出さず、数えたら捨てる
+// ・g-5a：書き込みの試験は、決まった内容だけを送る（入力欄はない）。対象は「試験施設」と「試験投稿」だけ。
+//         画面には ID と結果だけを出す
 'use strict';
 (function () {
   const C = window.BRIDGE_CONFIG;
@@ -23,7 +25,23 @@
     expired: '通行証の期限が切れました',
     forbidden: '許可されていません',
     server_error: 'サーバーで問題が起きました',
+    not_found: '見つかりません',
+    has_photos: '写真つきの投稿は、まだ消せません（g-5b）',
+    no_change: 'すでにその状態です',
+    unknown_action: 'サーバーがこの操作を知りません',
   };
+
+  // g-5a の試験で送る決まった内容（試験用の写しにだけ書く）
+  const TEST = {
+    facilityName: '【試験】Bridge試験施設',
+    facility: { name: '【試験】Bridge試験施設', type: '住宅型', address: '試験用（実在しない住所）' },
+    postText: '【試験】Bridge g-5a の試験投稿です（消してかまいません）',
+    reason: '【試験】g-5a の確かめ',
+  };
+  let role = null;
+  let testFid = null;   // 試験施設の ID（一覧から探すか、追加したときに覚える）
+  let testPid = null;   // 自分の最後の試験投稿の ID
+  let vacancyFlip = false;
 
   // CSP で止められたものがあれば、どの種類のどこか（ホスト名だけ）を出す
   document.addEventListener('securitypolicyviolation', (e) => {
@@ -118,8 +136,11 @@
       show('expires', fmtTime(res.expiresAt));
       show('role', res.role === 'admin' ? '管理者' : '一般');
       show('step', '終わりました');
+      role = res.role;
       $('check').disabled = false;
       $('boot').disabled = false;
+      $('tAdd').disabled = false;
+      $('tOld').disabled = res.role !== 'user'; // 管理者が押すと本当に消えてしまうので、一般の役割のときだけ使える
     } else {
       show('result', errText(res));
       show('step', '終わりました');
@@ -163,7 +184,17 @@
         const f = res.facilities.length;
         const tl = res.timeline.length;
         const mine = res.timeline.filter((x) => x && x.mine === true).length;
-        show('bootResult', '施設 ' + f + '件・投稿 ' + tl + '件（うち自分の投稿 ' + mine + '件）・' + sec + '秒');
+        const kinds = {};
+        res.timeline.forEach((x) => { kinds[x.kind] = (kinds[x.kind] || 0) + 1; });
+        const kindText = Object.keys(kinds).map((k) => k + ' ' + kinds[k]).join('・');
+        show('bootResult', '施設 ' + f + '件・投稿 ' + tl + '件（' + kindText + '／うち自分の投稿 ' + mine + '件）・' + sec + '秒');
+        // 試験施設と、自分の最後の試験投稿を探す（ID だけを覚える）
+        const tf = res.facilities.filter((x) => x && x.name === TEST.facilityName).slice(-1)[0];
+        testFid = tf ? tf.id : testFid;
+        const tp = res.timeline.filter((x) => x && x.mine === true && x.text === TEST.postText).slice(-1)[0];
+        testPid = tp ? tp.postId : null;
+        refreshTestButtons();
+        show('tState', '試験施設：' + (testFid || 'まだない') + '／自分の試験投稿：' + (testPid || 'ない'));
       } else {
         show('bootResult', '読み込めません：' + errText(res));
       }
@@ -171,6 +202,43 @@
       show('bootResult', 'つながりません');
     }
   });
+
+  // ───── g-5a：決まった内容の書き込み試験 ─────
+  function refreshTestButtons() {
+    ['tPost', 'tUpd', 'tClose', 'tOpen'].forEach((id) => { $(id).disabled = !testFid; });
+    $('tDel').disabled = !testPid;
+  }
+
+  async function runTest(label, body, after) {
+    if (!session) return;
+    show('tResult', label + '：送っています…');
+    try {
+      const res = await callGas(Object.assign({ session: session }, body));
+      if (res && res.ok) {
+        const id = res.postId || res.facilityId || '';
+        show('tResult', label + '：成功' + (id ? '（' + id + '）' : '') + (typeof res.changed === 'number' ? '・変わった項目 ' + res.changed : ''));
+        if (after) after(res);
+      } else {
+        show('tResult', label + '：断られました（' + errText(res) + '）');
+      }
+    } catch (_) {
+      show('tResult', label + '：つながりません');
+    }
+    refreshTestButtons();
+    show('tState', '試験施設：' + (testFid || 'まだない') + '／自分の試験投稿：' + (testPid || 'ない'));
+  }
+
+  $('tAdd').addEventListener('click', () => runTest('試験施設の追加', Object.assign({ action: 'addFacility' }, TEST.facility), (r) => { testFid = r.facilityId; }));
+  $('tPost').addEventListener('click', () => runTest('試験投稿（' + testFid + '）', { action: 'postTimeline', facilityId: testFid, text: TEST.postText }, (r) => { testPid = r.postId; }));
+  $('tDel').addEventListener('click', () => runTest('試験投稿の削除', { action: 'deletePost', postId: testPid }, () => { testPid = null; }));
+  $('tUpd').addEventListener('click', () => {
+    vacancyFlip = !vacancyFlip;
+    runTest('試験施設の空床の更新（' + (vacancyFlip ? '満床' : '空きあり') + '）', { action: 'updateFacility', facilityId: testFid, fields: { vacancy: vacancyFlip ? '満床' : '空きあり' } });
+  });
+  $('tClose').addEventListener('click', () => runTest('試験施設の廃止', { action: 'setFacilityStatus', facilityId: testFid, status: 'closed', reason: TEST.reason }));
+  $('tOpen').addEventListener('click', () => runTest('試験施設の復活', { action: 'setFacilityStatus', facilityId: testFid, status: 'active', reason: TEST.reason }));
+  // 一般の役割で、以前の投稿（投稿者userId なし）を消そうとする → 断られるはず
+  $('tOld').addEventListener('click', () => runTest('以前の投稿 P00001 の削除（断られるはず）', { action: 'deletePost', postId: 'P00001' }));
 
   window.addEventListener('load', start);
 })();
