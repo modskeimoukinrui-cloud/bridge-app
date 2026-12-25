@@ -44,6 +44,20 @@
   <button id="tOld" type="button" disabled>以前の投稿を消そうとする（一般の役割だけ・断られるはず）</button>
   <p id="tResult" class="step"></p>
 
+  <h2>写真の試験</h2>
+  <p class="note">このページで描いた「試験」の灰色の画像だけを送ります。保存先は試験用の写真フォルダです。</p>
+  <p id="pState" class="step"></p>
+  <button id="tPhoto" type="button" disabled>写真2枚つきの試験投稿をする</button>
+  <button id="tPhotoOne" type="button" disabled>その投稿の写真を1枚だけ外す</button>
+  <button id="tPhotoDel" type="button" disabled>その投稿を写真ごと消す</button>
+  <button id="tPng" type="button" disabled>JPEG でない画像を送ってみる（断られるはず）</button>
+  <p id="pResult" class="step"></p>
+
+  <h2>解析の試験</h2>
+  <p class="note">このページで描いた架空のチラシを Gemini に送り、読み取りの答え合わせをします。表には書きません。1回押すごとに、1日の回数を1回使います。</p>
+  <button id="tGem" type="button" disabled>架空のチラシを読み取る</button>
+  <p id="gResult" class="step"></p>
+
   <p id="csp" class="warn"></p>
 </main>
 </body>

@@ -1,10 +1,12 @@
-// Bridge ログインの試験（g-2）、一覧の読み込みの試験（g-4）、書き込みの試験（g-5a）
+// Bridge ログインの試験（g-2）、一覧の読み込みの試験（g-4）、書き込みの試験（g-5a）、写真と解析の試験（g-5b）
 // ・表示は textContent だけを使う（HTML として入れない）
 // ・通行証は変数にだけ持つ（保存しない・画面に出さない）
 // ・表示名などの個人の情報は、画面にも出さない
 // ・g-4：一覧は件数だけを出す。中身は画面に出さず、数えたら捨てる
 // ・g-5a：書き込みの試験は、決まった内容だけを送る（入力欄はない）。対象は「試験施設」と「試験投稿」だけ。
 //         画面には ID と結果だけを出す
+// ・g-5b：写真の試験は、このページで描いた「試験」の画像だけを送る（写真を選ぶ欄はない）。
+//         解析の試験は、このページで描いた架空のチラシだけを送り、読み取りの答え合わせを出す
 'use strict';
 (function () {
   const C = window.BRIDGE_CONFIG;
@@ -26,7 +28,7 @@
     forbidden: '許可されていません',
     server_error: 'サーバーで問題が起きました',
     not_found: '見つかりません',
-    has_photos: '写真つきの投稿は、まだ消せません（g-5b）',
+    photo_outside: '試験用の写真フォルダの外の写真なので、触りません',
     no_change: 'すでにその状態です',
     unknown_action: 'サーバーがこの操作を知りません',
   };
@@ -37,11 +39,14 @@
     facility: { name: '【試験】Bridge試験施設', type: '住宅型', address: '試験用（実在しない住所）' },
     postText: '【試験】Bridge g-5a の試験投稿です（消してかまいません）',
     reason: '【試験】g-5a の確かめ',
+    photoText: '【試験】Bridge g-5b の写真つき試験投稿です（消してかまいません）',
   };
   let role = null;
   let testFid = null;   // 試験施設の ID（一覧から探すか、追加したときに覚える）
   let testPid = null;   // 自分の最後の試験投稿の ID
   let vacancyFlip = false;
+  let photoPid = null;  // 自分の最後の写真つき試験投稿の ID
+  let photoIds = [];    // その投稿の写真の ID（画面には枚数だけを出す）
 
   // CSP で止められたものがあれば、どの種類のどこか（ホスト名だけ）を出す
   document.addEventListener('securitypolicyviolation', (e) => {
@@ -140,6 +145,7 @@
       $('check').disabled = false;
       $('boot').disabled = false;
       $('tAdd').disabled = false;
+      $('tGem').disabled = false;
       $('tOld').disabled = res.role !== 'user'; // 管理者が押すと本当に消えてしまうので、一般の役割のときだけ使える
     } else {
       show('result', errText(res));
@@ -193,8 +199,9 @@
         testFid = tf ? tf.id : testFid;
         const tp = res.timeline.filter((x) => x && x.mine === true && x.text === TEST.postText).slice(-1)[0];
         testPid = tp ? tp.postId : null;
+        pickPhotoPost(res);
         refreshTestButtons();
-        show('tState', '試験施設：' + (testFid || 'まだない') + '／自分の試験投稿：' + (testPid || 'ない'));
+        showState();
       } else {
         show('bootResult', '読み込めません：' + errText(res));
       }
@@ -205,27 +212,43 @@
 
   // ───── g-5a：決まった内容の書き込み試験 ─────
   function refreshTestButtons() {
-    ['tPost', 'tUpd', 'tClose', 'tOpen'].forEach((id) => { $(id).disabled = !testFid; });
+    ['tPost', 'tUpd', 'tClose', 'tOpen', 'tPhoto', 'tPng'].forEach((id) => { $(id).disabled = !testFid; });
     $('tDel').disabled = !testPid;
+    $('tPhotoOne').disabled = !(photoPid && photoIds.length);
+    $('tPhotoDel').disabled = !photoPid;
   }
 
-  async function runTest(label, body, after) {
+  function showState() {
+    show('tState', '試験施設：' + (testFid || 'まだない') + '／自分の試験投稿：' + (testPid || 'ない'));
+    show('pState', '写真つきの試験投稿：' + (photoPid ? photoPid + '（写真 ' + photoIds.length + '枚）' : 'ない'));
+  }
+
+  // 一覧から、自分の写真つき試験投稿を探す（ID と写真の ID だけを覚える）
+  function pickPhotoPost(res) {
+    const p = res.timeline.filter((x) => x && x.mine === true && x.text === TEST.photoText).slice(-1)[0];
+    photoPid = p ? p.postId : null;
+    photoIds = p && Array.isArray(p.photoIds) ? p.photoIds.slice() : [];
+  }
+
+  async function runTest(label, body, after, out) {
     if (!session) return;
-    show('tResult', label + '：送っています…');
+    out = out || 'tResult';
+    show(out, label + '：送っています…');
     try {
       const res = await callGas(Object.assign({ session: session }, body));
       if (res && res.ok) {
         const id = res.postId || res.facilityId || '';
-        show('tResult', label + '：成功' + (id ? '（' + id + '）' : '') + (typeof res.changed === 'number' ? '・変わった項目 ' + res.changed : ''));
-        if (after) after(res);
+        show(out, label + '：成功' + (id ? '（' + id + '）' : '') + (typeof res.changed === 'number' ? '・変わった項目 ' + res.changed : '')
+          + (res.photoCount ? '・写真 ' + res.photoCount + '枚' : '') + (typeof res.remaining === 'number' ? '・残りの写真 ' + res.remaining + '枚' : ''));
+        if (after) await after(res);
       } else {
-        show('tResult', label + '：断られました（' + errText(res) + '）');
+        show(out, label + '：断られました（' + errText(res) + '）');
       }
     } catch (_) {
-      show('tResult', label + '：つながりません');
+      show(out, label + '：つながりません');
     }
     refreshTestButtons();
-    show('tState', '試験施設：' + (testFid || 'まだない') + '／自分の試験投稿：' + (testPid || 'ない'));
+    showState();
   }
 
   $('tAdd').addEventListener('click', () => runTest('試験施設の追加', Object.assign({ action: 'addFacility' }, TEST.facility), (r) => { testFid = r.facilityId; }));
@@ -239,6 +262,92 @@
   $('tOpen').addEventListener('click', () => runTest('試験施設の復活', { action: 'setFacilityStatus', facilityId: testFid, status: 'active', reason: TEST.reason }));
   // 一般の役割で、以前の投稿（投稿者userId なし）を消そうとする → 断られるはず
   $('tOld').addEventListener('click', () => runTest('以前の投稿 P00001 の削除（断られるはず）', { action: 'deletePost', postId: 'P00001' }));
+
+  // ───── g-5b：写真と解析の試験（画像はこのページで描いたものだけ） ─────
+  function draw(w, h, paint, type) {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const g = c.getContext('2d');
+    paint(g, w, h);
+    return c.toDataURL(type || 'image/jpeg', 0.85);
+  }
+
+  function grayImage(label, type) {
+    return draw(800, 600, (g, w, h) => {
+      g.fillStyle = '#8c959f';
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = '#ffffff';
+      g.font = 'bold 96px sans-serif';
+      g.textAlign = 'center';
+      g.fillText(label, w / 2, h / 2);
+    }, type);
+  }
+
+  // 架空のチラシ。答えは EXPECT（「スタッフの常駐」だけでは看護師の常駐にしない、という決まりも確かめる）
+  const FLYER = ['見本ホームさくら（架空の施設）', '月額 100,000円〜120,000円', '入居時費用 50,000円',
+    '看取り：対応可', 'インスリン：要相談', '透析：対応不可', '介護スタッフが24時間常駐'];
+  const EXPECT = [
+    ['月額下限', (d) => d.costMin, 100000],
+    ['月額上限', (d) => d.costMax, 120000],
+    ['看取り', (d) => d.care['看取り'], '〇'],
+    ['インスリン', (d) => d.care['インスリン'], '要相談'],
+    ['透析', (d) => d.care['透析'], '×'],
+    ['24時間看護師', (d) => d.care['24時間看護師'], 'その他'],
+    ['胃瘻（記載なし）', (d) => d.care['胃瘻'], ''],
+  ];
+
+  function flyerImage() {
+    return draw(1000, 900, (g, w, h) => {
+      g.fillStyle = '#ffffff';
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = '#1f2328';
+      FLYER.forEach((line, i) => {
+        g.font = (i === 0 ? 'bold 52px' : '44px') + ' sans-serif';
+        g.fillText(line, 60, 110 + i * 112);
+      });
+    });
+  }
+
+  $('tPhoto').addEventListener('click', () => runTest('写真つきの試験投稿',
+    { action: 'postTimeline', facilityId: testFid, text: TEST.photoText, photos: [grayImage('試験 1'), grayImage('試験 2')] },
+    async (r) => {
+      photoPid = r.postId;
+      photoIds = [];
+      // 写真の ID は一覧から受け取る（届いた一覧は、探したら捨てる）
+      const res = await callGas({ action: 'bootstrap', session: session });
+      if (res && res.ok && Array.isArray(res.timeline)) pickPhotoPost(res);
+    }, 'pResult'));
+  $('tPhotoOne').addEventListener('click', () => {
+    const id = photoIds[0];
+    runTest('写真を1枚だけ外す', { action: 'deletePhoto', postId: photoPid, photoId: id },
+      () => { photoIds = photoIds.filter((x) => x !== id); }, 'pResult');
+  });
+  $('tPhotoDel').addEventListener('click', () => runTest('写真つきの試験投稿の削除', { action: 'deletePost', postId: photoPid },
+    () => { photoPid = null; photoIds = []; }, 'pResult'));
+  $('tPng').addEventListener('click', () => runTest('JPEG でない画像の投稿（断られるはず）',
+    { action: 'postTimeline', facilityId: testFid, text: TEST.photoText, photos: [grayImage('試験', 'image/png')] }, null, 'pResult'));
+
+  $('tGem').addEventListener('click', async () => {
+    if (!session) return;
+    $('tGem').disabled = true; // 二度押しで回数を使わないように
+    show('gResult', '架空のチラシを読み取っています…');
+    const t0 = performance.now();
+    try {
+      const res = await callGas({ action: 'analyzePhoto', session: session, photo: flyerImage() });
+      const sec = ((performance.now() - t0) / 1000).toFixed(1);
+      if (res && res.ok && res.draft && res.draft.care) {
+        const bad = EXPECT.filter((x) => x[1](res.draft) !== x[2]);
+        show('gResult', '解析：成功・' + EXPECT.length + '項目のうち ' + (EXPECT.length - bad.length) + '項目が正しい・' + sec + '秒'
+          + (bad.length ? '（違う項目：' + bad.map((x) => x[0] + '＝' + (x[1](res.draft) || '空')).join('、') + '）' : ''));
+      } else {
+        show('gResult', '解析：断られました（' + errText(res) + '）');
+      }
+    } catch (_) {
+      show('gResult', '解析：つながりません');
+    }
+    $('tGem').disabled = false;
+  });
 
   window.addEventListener('load', start);
 })();
