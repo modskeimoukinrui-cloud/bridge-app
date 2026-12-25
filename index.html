@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://static.worksmobile.net; style-src 'self'; img-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com https://*.worksmobile.com https://*.worksmobile.net https://*.worksapis.com; frame-src https://*.worksmobile.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://static.worksmobile.net; style-src 'self'; img-src 'self' blob:; connect-src https://script.google.com https://script.googleusercontent.com https://*.worksmobile.com https://*.worksmobile.net https://*.worksapis.com; frame-src https://*.worksmobile.com; base-uri 'none'; form-action 'none'">
 <title>Bridge（ログインの試験）</title>
 <link rel="stylesheet" href="style.css">
 <script charset="utf-8" src="https://static.worksmobile.net/static/wm/woff/edge/3.7.4/sdk.js"></script>
@@ -48,6 +48,11 @@
   <p class="note">このページで描いた「試験」の灰色の画像だけを送ります。保存先は試験用の写真フォルダです。</p>
   <p id="pState" class="step"></p>
   <button id="tPhoto" type="button" disabled>写真2枚つきの試験投稿をする</button>
+  <button id="tSmall" type="button" disabled>その投稿の写真を表示する（小さい版）</button>
+  <button id="tLarge" type="button" disabled>1枚目を大きい版で表示する</button>
+  <button id="tFake" type="button" disabled>投稿に無い写真を求めてみる（0枚のはず）</button>
+  <p id="vResult" class="step"></p>
+  <div id="photos"></div>
   <button id="tPhotoOne" type="button" disabled>その投稿の写真を1枚だけ外す</button>
   <button id="tPhotoDel" type="button" disabled>その投稿を写真ごと消す</button>
   <button id="tPng" type="button" disabled>JPEG でない画像を送ってみる（断られるはず）</button>

@@ -13,3 +13,5 @@ button:disabled { background: #d0d7de; border-color: #d0d7de; color: #57606a; }
 .warn { color: #cf222e; font-size: 0.85rem; }
 h2 { font-size: 1.1rem; margin: 28px 0 4px; }
 button + button { margin-top: 8px; }
+#photos { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+#photos img { max-width: 100%; height: auto; border-radius: 8px; }

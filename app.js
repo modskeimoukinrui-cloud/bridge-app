@@ -1,4 +1,4 @@
-// Bridge ログインの試験（g-2）、一覧の読み込みの試験（g-4）、書き込みの試験（g-5a）、写真と解析の試験（g-5b）
+// Bridge ログインの試験（g-2）、一覧の読み込みの試験（g-4）、書き込みの試験（g-5a）、写真と解析の試験（g-5b）、写真の表示の試験（g-6）
 // ・表示は textContent だけを使う（HTML として入れない）
 // ・通行証は変数にだけ持つ（保存しない・画面に出さない）
 // ・表示名などの個人の情報は、画面にも出さない
@@ -7,6 +7,8 @@
 //         画面には ID と結果だけを出す
 // ・g-5b：写真の試験は、このページで描いた「試験」の画像だけを送る（写真を選ぶ欄はない）。
 //         解析の試験は、このページで描いた架空のチラシだけを送り、読み取りの答え合わせを出す
+// ・g-6：写真は大きい版（長辺1600）と小さい版（480）を作って送る。表示は GAS から受け取った中身だけで行い、
+//        ドライブの URL は使わない。受け取った写真はメモリにだけ置き、投稿を消したら画面からも消す
 'use strict';
 (function () {
   const C = window.BRIDGE_CONFIG;
@@ -146,6 +148,7 @@
       $('boot').disabled = false;
       $('tAdd').disabled = false;
       $('tGem').disabled = false;
+      $('tFake').disabled = false;
       $('tOld').disabled = res.role !== 'user'; // 管理者が押すと本当に消えてしまうので、一般の役割のときだけ使える
     } else {
       show('result', errText(res));
@@ -216,6 +219,8 @@
     $('tDel').disabled = !testPid;
     $('tPhotoOne').disabled = !(photoPid && photoIds.length);
     $('tPhotoDel').disabled = !photoPid;
+    $('tSmall').disabled = !(photoPid && photoIds.length);
+    $('tLarge').disabled = !(photoPid && photoIds.length);
   }
 
   function showState() {
@@ -273,12 +278,13 @@
     return c.toDataURL(type || 'image/jpeg', 0.85);
   }
 
-  function grayImage(label, type) {
-    return draw(800, 600, (g, w, h) => {
+  // w が 1600 なら大きい版、480 なら小さい版（同じ絵を大きさだけ変えて描く）
+  function grayImage(label, w0, type) {
+    return draw(w0, w0 * 3 / 4, (g, w, h) => {
       g.fillStyle = '#8c959f';
       g.fillRect(0, 0, w, h);
       g.fillStyle = '#ffffff';
-      g.font = 'bold 96px sans-serif';
+      g.font = 'bold ' + Math.round(w * 0.12) + 'px sans-serif';
       g.textAlign = 'center';
       g.fillText(label, w / 2, h / 2);
     }, type);
@@ -310,7 +316,7 @@
   }
 
   $('tPhoto').addEventListener('click', () => runTest('写真つきの試験投稿',
-    { action: 'postTimeline', facilityId: testFid, text: TEST.photoText, photos: [grayImage('試験 1'), grayImage('試験 2')] },
+    { action: 'postTimeline', facilityId: testFid, text: TEST.photoText, photos: ['試験 1', '試験 2'].map((x) => grayImage(x, 1600)), smalls: ['試験 1', '試験 2'].map((x) => grayImage(x, 480)) },
     async (r) => {
       photoPid = r.postId;
       photoIds = [];
@@ -321,12 +327,60 @@
   $('tPhotoOne').addEventListener('click', () => {
     const id = photoIds[0];
     runTest('写真を1枚だけ外す', { action: 'deletePhoto', postId: photoPid, photoId: id },
-      () => { photoIds = photoIds.filter((x) => x !== id); }, 'pResult');
+      () => { photoIds = photoIds.filter((x) => x !== id); clearPhotos(); }, 'pResult');
   });
   $('tPhotoDel').addEventListener('click', () => runTest('写真つきの試験投稿の削除', { action: 'deletePost', postId: photoPid },
-    () => { photoPid = null; photoIds = []; }, 'pResult'));
+    () => { photoPid = null; photoIds = []; clearPhotos(); }, 'pResult'));
   $('tPng').addEventListener('click', () => runTest('JPEG でない画像の投稿（断られるはず）',
-    { action: 'postTimeline', facilityId: testFid, text: TEST.photoText, photos: [grayImage('試験', 'image/png')] }, null, 'pResult'));
+    { action: 'postTimeline', facilityId: testFid, text: TEST.photoText, photos: [grayImage('試験', 480, 'image/png')], smalls: [grayImage('試験', 480)] }, null, 'pResult'));
+
+  // ───── g-6：写真の表示（GAS から受け取った中身だけで出す） ─────
+  let shownUrls = [];
+
+  function clearPhotos() {
+    $('photos').replaceChildren();
+    shownUrls.forEach((u) => URL.revokeObjectURL(u));
+    shownUrls = [];
+  }
+
+  function addPhoto(b64) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+    shownUrls.push(url);
+    const img = document.createElement('img');
+    img.alt = '試験の写真';
+    img.src = url;
+    $('photos').appendChild(img);
+    return img.decode().then(() => img.naturalWidth + '×' + img.naturalHeight + '・' + Math.round(bytes.length / 1024) + 'KB');
+  }
+
+  async function showPhotos(label, ids, size) {
+    if (!session) return;
+    clearPhotos();
+    show('vResult', label + '：受け取っています…');
+    const t0 = performance.now();
+    try {
+      const res = await callGas({ action: 'getPhotos', session: session, ids: ids, size: size });
+      if (!res || !res.ok || !Array.isArray(res.photos)) {
+        show('vResult', label + '：断られました（' + errText(res) + '）');
+        return;
+      }
+      const got = res.photos.filter((p) => p && typeof p.data === 'string');
+      const info = await Promise.all(got.map((p) => addPhoto(p.data)));
+      const sec = ((performance.now() - t0) / 1000).toFixed(1);
+      show('vResult', label + '：' + ids.length + '枚のうち ' + got.length + '枚を受け取りました・' + sec + '秒'
+        + (info.length ? '（' + info.join('、') + '）' : '（見つかりません）'));
+    } catch (_) {
+      show('vResult', label + '：つながらないか、表示できません');
+    }
+  }
+
+  $('tSmall').addEventListener('click', () => showPhotos('小さい版', photoIds.slice(0, 6), 'small'));
+  $('tLarge').addEventListener('click', () => showPhotos('大きい版', photoIds.slice(0, 1), 'large'));
+  // 投稿に無い、でたらめな ID → 1枚も渡されないはず
+  $('tFake').addEventListener('click', () => showPhotos('投稿に無い写真', ['A'.repeat(33)], 'small'));
 
   $('tGem').addEventListener('click', async () => {
     if (!session) return;
