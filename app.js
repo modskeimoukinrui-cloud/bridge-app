@@ -183,7 +183,7 @@
   });
 
   $('boot').addEventListener('click', async () => {
-    if (!session) return;
+    if (!session || !lock()) return;
     show('bootResult', '読み込んでいます…');
     const t0 = performance.now();
     try {
@@ -203,7 +203,6 @@
         const tp = res.timeline.filter((x) => x && x.mine === true && x.text === TEST.postText).slice(-1)[0];
         testPid = tp ? tp.postId : null;
         pickPhotoPost(res);
-        refreshTestButtons();
         showState();
       } else {
         show('bootResult', '読み込めません：' + errText(res));
@@ -211,6 +210,7 @@
     } catch (_) {
       show('bootResult', 'つながりません');
     }
+    unlock();
   });
 
   // ───── g-5a：決まった内容の書き込み試験 ─────
@@ -235,8 +235,24 @@
     photoIds = p && Array.isArray(p.photoIds) ? p.photoIds.slice() : [];
   }
 
+  // 送っている間は、ほかの操作を受けない（二度押しで同じ投稿が2つできないように）
+  let busy = false;
+  const LOCK_IDS = ['boot', 'tAdd', 'tPost', 'tDel', 'tUpd', 'tClose', 'tOpen', 'tOld', 'tPhoto', 'tSmall', 'tLarge', 'tFake', 'tPhotoOne', 'tPhotoDel', 'tPng', 'tGem'];
+  function lock() {
+    if (busy) return false;
+    busy = true;
+    LOCK_IDS.forEach((id) => { $(id).disabled = true; });
+    return true;
+  }
+  function unlock() {
+    busy = false;
+    ['boot', 'tAdd', 'tFake', 'tGem'].forEach((id) => { $(id).disabled = false; });
+    $('tOld').disabled = role !== 'user';
+    refreshTestButtons();
+  }
+
   async function runTest(label, body, after, out) {
-    if (!session) return;
+    if (!session || !lock()) return;
     out = out || 'tResult';
     show(out, label + '：送っています…');
     try {
@@ -252,7 +268,7 @@
     } catch (_) {
       show(out, label + '：つながりません');
     }
-    refreshTestButtons();
+    unlock();
     showState();
   }
 
@@ -357,7 +373,7 @@
   }
 
   async function showPhotos(label, ids, size) {
-    if (!session) return;
+    if (!session || !lock()) return;
     clearPhotos();
     show('vResult', label + '：受け取っています…');
     const t0 = performance.now();
@@ -365,6 +381,7 @@
       const res = await callGas({ action: 'getPhotos', session: session, ids: ids, size: size });
       if (!res || !res.ok || !Array.isArray(res.photos)) {
         show('vResult', label + '：断られました（' + errText(res) + '）');
+        unlock();
         return;
       }
       const got = res.photos.filter((p) => p && typeof p.data === 'string');
@@ -375,6 +392,7 @@
     } catch (_) {
       show('vResult', label + '：つながらないか、表示できません');
     }
+    unlock();
   }
 
   $('tSmall').addEventListener('click', () => showPhotos('小さい版', photoIds.slice(0, 6), 'small'));
@@ -383,8 +401,7 @@
   $('tFake').addEventListener('click', () => showPhotos('投稿に無い写真', ['A'.repeat(33)], 'small'));
 
   $('tGem').addEventListener('click', async () => {
-    if (!session) return;
-    $('tGem').disabled = true; // 二度押しで回数を使わないように
+    if (!session || !lock()) return;
     show('gResult', '架空のチラシを読み取っています…');
     const t0 = performance.now();
     try {
@@ -400,7 +417,7 @@
     } catch (_) {
       show('gResult', '解析：つながりません');
     }
-    $('tGem').disabled = false;
+    unlock();
   });
 
   window.addEventListener('load', start);
