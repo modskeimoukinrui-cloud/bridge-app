@@ -90,13 +90,36 @@
     });
   }
 
-  /** 並べ替え。分からないものは、向きに関わらず最後 */
-  function sort(list, mode, dir) {
+  /** 2点のあいだの直線距離（km） */
+  function distanceKm(a, b) {
+    const rad = Math.PI / 180;
+    const x = Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lng - a.lng) * rad) / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+  }
+
+  /** 国土地理院の住所検索の答えから、最初の候補を取り出す。日本の外や形のおかしいものは null */
+  function firstPlace(ans) {
+    const g = Array.isArray(ans) && ans[0] && ans[0].geometry && ans[0].geometry.coordinates;
+    if (!Array.isArray(g) || typeof g[0] !== 'number' || typeof g[1] !== 'number') return null;
+    const p = { lng: g[0], lat: g[1], title: str(ans[0].properties && ans[0].properties.title) };
+    return p.lat > 20 && p.lat < 46 && p.lng > 122 && p.lng < 154 ? p : null;
+  }
+
+  /** 住所の目印（住所が変わったら、覚えた位置を使わないため） */
+  function mark(s) {
+    let n = 5381;
+    for (const c of str(s)) n = (n * 33 + c.codePointAt(0)) >>> 0;
+    return n.toString(36);
+  }
+
+  /** 並べ替え。分からないものは、向きに関わらず最後。distOf は施設までの距離（分からなければ null） */
+  function sort(list, mode, dir, distOf) {
     const last = (a, b, cmp) => (a === null ? (b === null ? 0 : 1) : b === null ? -1 : cmp(a, b) * dir);
     const by = {
       name: (a, b) => a.name.localeCompare(b.name, 'ja') * dir,
       cost: (a, b) => last(a.costMin, b.costMin, (x, y) => x - y),
       memo: (a, b) => last(a.latest || null, b.latest || null, (x, y) => (x < y ? 1 : x > y ? -1 : 0)),
+      distance: (a, b) => last(distOf ? distOf(a) : null, distOf ? distOf(b) : null, (x, y) => x - y),
       vacancy: (a, b) => {
         const o = last(a.vacancy ? VACANCY_ORDER[a.vacancy] : null, b.vacancy ? VACANCY_ORDER[b.vacancy] : null, (x, y) => x - y);
         return o || (b.vacancyDate < a.vacancyDate ? -1 : b.vacancyDate > a.vacancyDate ? 1 : 0);
@@ -146,7 +169,7 @@
     return t.length > 40 ? Array.from(t).slice(0, 40).join('') + '…' : t;
   }
 
-  const api = { TYPES, WARDS, CARES, careLabel, norm, normDate, daysSince, build, filter, sort, costText, vacancyBadge, careStatus, telHref, shortText };
+  const api = { TYPES, WARDS, CARES, careLabel, norm, normDate, daysSince, build, filter, sort, costText, vacancyBadge, careStatus, telHref, shortText, distanceKm, firstPlace, mark };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BridgeLogic = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);

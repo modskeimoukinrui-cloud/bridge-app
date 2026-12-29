@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://static.worksmobile.net; style-src 'self'; img-src 'self' blob:; connect-src https://script.google.com https://script.googleusercontent.com https://*.worksmobile.com https://*.worksmobile.net https://*.worksapis.com; frame-src https://*.worksmobile.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://static.worksmobile.net; style-src 'self'; img-src 'self' blob: data: https://tile.openstreetmap.org; connect-src https://script.google.com https://script.googleusercontent.com https://*.worksmobile.com https://*.worksmobile.net https://*.worksapis.com https://msearch.gsi.go.jp; frame-src https://*.worksmobile.com; base-uri 'none'; form-action 'none'">
 <title>Bridge・SW</title>
-<link rel="stylesheet" href="style.css?v=7a2">
+<link rel="stylesheet" href="style.css?v=7b2">
 <script charset="utf-8" src="https://static.worksmobile.net/static/wm/woff/edge/3.7.4/sdk.js"></script>
-<script src="config.js?v=7a2" defer></script>
-<script src="logic.js?v=7a2" defer></script>
-<script src="app.js?v=7a2" defer></script>
+<script src="config.js?v=7b2" defer></script>
+<script src="logic.js?v=7b2" defer></script>
+<script src="app.js?v=7b2" defer></script>
 </head>
 <body>
 <!-- 入れ物だけのページ。施設のデータ・職員名・合言葉は置かない（ログインのあとで GAS から受け取る） -->
@@ -41,6 +41,10 @@
       </div>
     </header>
 
+    <div class="tabs">
+      <button id="view-list" class="tab" type="button">📋 リスト</button>
+      <button id="view-map" class="tab" type="button">🗺 マップ</button>
+    </div>
     <div id="type-row" class="filter-row"></div>
 
     <section id="filter-panel" class="filter-panel" hidden>
@@ -51,23 +55,37 @@
       <h2 class="filter-title">月額費用（円）</h2>
       <label class="cost-row"><span class="cost-label">下限</span><input id="cost-min" class="cost-input" type="number" inputmode="numeric" min="0" placeholder="例：100000"></label>
       <label class="cost-row"><span class="cost-label">上限</span><input id="cost-max" class="cost-input" type="number" inputmode="numeric" min="0" placeholder="例：200000"></label>
+      <h2 class="filter-title">指定した場所からの距離（直線距離）</h2>
+      <div class="origin-row">
+        <input id="origin" class="cost-input" type="text" placeholder="例：熊本市中央区水前寺6丁目…" aria-label="距離を測る場所の住所" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200">
+        <button id="origin-calc" class="btn-main" type="button">📍 計算</button>
+      </div>
+      <p id="origin-note" class="origin-note">※ 住所を入力して「計算」を押すと、各施設までのおおよその直線距離を表示し、近い順に並べ替えます（空欄で計算すると解除）。</p>
       <div class="filter-actions">
         <button id="filter-clear" class="btn-sub" type="button">クリア</button>
         <button id="filter-apply" class="btn-main" type="button">この条件で検索</button>
       </div>
     </section>
 
+    <div id="list-view">
+    <div id="section-row" class="tabs"></div>
     <div class="result-bar">
       <div class="result-count">検索結果：<strong id="count">0</strong>件</div>
-      <div id="sort-row" class="tab-group"></div>
+      <div id="result-sort"><div id="sort-row" class="tab-group"></div><p id="origin-from" class="origin-note" role="status"></p></div>
     </div>
     <div id="list" class="list-content"></div>
+    </div>
+    <div id="map-view" class="map-view" hidden>
+      <div id="map-count" class="map-count" role="status"></div>
+      <div id="map" class="map"></div>
+    </div>
   </main>
 
   <main id="screen-detail" class="screen" hidden>
     <header class="detail-header">
       <button id="back" class="back-btn" type="button" aria-label="一覧へ戻る">←</button>
       <h1 id="detail-name" class="detail-title"></h1>
+      <button id="detail-star" class="star" type="button"></button>
       <span id="detail-type"></span>
     </header>
     <div id="detail" class="detail-content"></div>

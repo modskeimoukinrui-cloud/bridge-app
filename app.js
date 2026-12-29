@@ -1,6 +1,8 @@
-// Bridge：画面の動き（g-7a：ログイン・一覧・検索・絞り込み・並べ替え・詳細・タイムラインと写真の表示）
+// Bridge：画面の動き（見る画面：ログイン・一覧・検索・並べ替え・詳細・写真・地図・距離・お気に入り・最近見た）
 // ・表から来た文字は、必ず textContent で入れる（HTML として組み立てない）
 // ・通行証・施設のデータ・写真は、このページのメモリにだけ置く（端末に保存しない。閉じれば消える）
+// ・距離のために入力された住所と、その位置は、どこにも保存しない（端末にも、GAS にも送らない）
+// ・端末に保存するのは、お気に入りと最近見た施設の ID、施設の位置だけ
 // ・送っている間は、同じ操作をもう一度受けない
 'use strict';
 (function () {
@@ -62,6 +64,9 @@
     session = null;
     data = { list: [], byId: new Map() };
     current = null;
+    clearOrigin();
+    stopLocating();
+    if (mapPins) mapPins.clearLayers();
     clearPhotos();
     closeViewer();
     $('toast').classList.remove('show');
@@ -221,6 +226,7 @@
     $('screen-detail').hidden = true;
     $('screen-list').hidden = false;
     renderList();
+    if (view === 'map') fitMapHeight();
   }
 
   function openDetail(id) {
@@ -229,6 +235,7 @@
     settle();
     listScroll = window.scrollY;
     current = f;
+    addHistory(f.id);
     renderDetail(f);
     $('screen-list').hidden = true;
     $('screen-detail').hidden = false;
@@ -246,6 +253,9 @@
     settle();
     $('screen-detail').hidden = true;
     $('screen-list').hidden = false;
+    if (view === 'map') fitMapHeight();
+    else if (section !== 'all') renderList();
+    else drawStars();
     window.scrollTo(0, listScroll);
   });
   $('back').addEventListener('click', () => { settle(); history.back(); });
@@ -256,8 +266,13 @@
   let drawn = 0;
   const more = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) drawMore(); }, { rootMargin: '600px' });
 
-  function renderList() {
-    shown = B.sort(B.filter(data.list, q), sortMode, sortDir);
+  /** 一覧（地図を出しているときは地図も）を、今の条件で出し直す */
+  function renderList(noLocate) {
+    if (view === 'map') { drawMap(true); return; }
+    $('result-sort').hidden = section !== 'all';
+    if (section !== 'all') { renderSection(); return; }
+    shown = B.sort(B.filter(data.list, q), sortMode, sortDir, distOf);
+    if (!noLocate && origin && missing(shown).length && !(locating && queue.length)) locate(shown);
     drawn = 0;
     more.disconnect();
     $('count').textContent = shown.length;
@@ -291,12 +306,14 @@
     const ask = B.CARES.filter((c) => f.care[c] === '要相談').slice(0, 2);
     const last = f.timeline[f.timeline.length - 1];
     const vac = !f.closed && vacancyEl(f);
+    const dist = distOf(f);
     return h('article', { class: 'card' },
       h('div', { class: 'card-top' },
         h('h2', { class: 'card-name' + (f.closed ? ' dim' : '') },
           h('button', { type: 'button', class: 'card-open', on: { click: () => openDetail(f.id) } }, f.name)),
-        typeBadge(f.type)),
+        starEl(f), typeBadge(f.type)),
       h('div', { class: 'card-addr' }, '📍 ' + f.address),
+      dist !== null && h('div', { class: 'card-vac' }, h('span', { class: 'dist-badge' }, '📍 約' + dist.toFixed(1) + 'km')),
       vac && h('div', { class: 'card-vac' }, vac),
       h('div', { class: 'card-meta' },
         h('div', { class: 'care-tags' }, f.closed ? h('span', { class: 'closed-badge' }, '⛔ 廃止') : [
@@ -309,19 +326,19 @@
   // ───── 絞り込み・並べ替え ─────
 
   const TYPE_CHIPS = [['all', 'すべて']].concat(B.TYPES.map((t) => [t, t]), [['_closed', '⚠️ 廃止施設']]);
-  const SORTS = [['name', '名前順'], ['cost', '費用順'], ['memo', '新着順'], ['vacancy', '空床順']];
+  const SORTS = [['name', '名前順'], ['cost', '費用順'], ['memo', '新着順'], ['vacancy', '空床順'], ['distance', '距離順']];
   let searchTimer = 0;
 
   function drawTypes() {
     $('type-row').replaceChildren(...TYPE_CHIPS.map(([v, text]) => h('button', {
-      type: 'button', class: 'chip' + (q.type === v ? ' active' : ''), 'aria-pressed': String(q.type === v), on: { click: () => { q.type = v; drawTypes(); renderList(); } },
+      type: 'button', class: 'chip' + (q.type === v ? ' active' : ''), 'aria-pressed': String(q.type === v), on: { click: () => { q.type = v; drawTypes(); showAll(); } },
     }, text)));
   }
 
   function drawSorts() {
     $('sort-row').replaceChildren(...SORTS.map(([v, text]) => h('button', {
       type: 'button', class: 'tab-btn' + (sortMode === v ? ' active' : ''), 'aria-pressed': String(sortMode === v),
-      on: { click: () => { sortDir = sortMode === v ? -sortDir : 1; sortMode = v; drawSorts(); renderList(); } },
+      on: { click: () => { if (v === 'distance' && !origin) { askOrigin(); return; } sortDir = sortMode === v ? -sortDir : 1; sortMode = v; drawSorts(); renderList(); } },
     }, text + (sortMode === v ? (sortDir === 1 ? ' ↑' : ' ↓') : ''))));
   }
 
@@ -352,10 +369,11 @@
   function toggleFilter(open) {
     $('filter-panel').hidden = !open;
     $('filter-toggle').setAttribute('aria-expanded', String(open));
+    if (view === 'map') fitMapHeight();
     if (!open) {
       q.costMin = readCost('cost-min');
       q.costMax = readCost('cost-max');
-      renderList();
+      showAll();
     }
     drawFilterButton();
   }
@@ -369,8 +387,9 @@
     $('search').value = '';
     $('cost-min').value = '';
     $('cost-max').value = '';
+    clearOrigin();
     drawFilters();
-    renderList();
+    showAll();
   }
 
   function drawFilters() {
@@ -383,43 +402,383 @@
 
   $('search').addEventListener('input', () => {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { q.keyword = $('search').value; renderList(); }, 150);
+    searchTimer = setTimeout(() => { q.keyword = $('search').value; showAll(); }, 150);
   });
   $('filter-toggle').addEventListener('click', () => toggleFilter($('filter-panel').hidden));
   $('filter-apply').addEventListener('click', () => { toggleFilter(false); window.scrollTo(0, 0); });
   $('filter-clear').addEventListener('click', clearFilters);
   $('reload').addEventListener('click', reload);
 
+  // ───── お気に入り・最近見た（施設の ID だけを、この端末に保存する） ─────
+
+  const KEY = { star: 'bridge_bookmarks', hist: 'bridge_history', pos: 'bridge_places' };
+  const HIST_MAX = 10;
+  let section = 'all';
+
+  function readStore(key, ok, empty) {
+    try {
+      const v = JSON.parse(localStorage.getItem(key));
+      return ok(v) ? v : empty;
+    } catch (_) { return empty; }
+  }
+  /** 保存できたら true（端末の設定などで保存できないことがある） */
+  function writeStore(key, v) {
+    try { localStorage.setItem(key, JSON.stringify(v)); return true; } catch (_) { return false; }
+  }
+  const readIds = (key) => readStore(key, Array.isArray, []).filter((x) => typeof x === 'string');
+  // 前のページで付けたお気に入りが同じブラウザに残っていれば、最初の1回だけ引き継ぐ
+  const KEEP = { bridge_bookmarks: 'finder_bookmarks', bridge_history: 'finder_history' };
+  Object.keys(KEEP).forEach((k) => {
+    try {
+      if (localStorage.getItem(k) === null) {
+        const old = readIds(KEEP[k]);
+        if (old.length) writeStore(k, old);
+      }
+    } catch (_) { /* 保存領域が使えない端末 */ }
+  });
+  let stars = readIds(KEY.star);
+  let hist = readIds(KEY.hist);
+
+  function addHistory(id) {
+    hist = [id].concat(hist.filter((x) => x !== id)).slice(0, HIST_MAX);
+    writeStore(KEY.hist, hist);
+  }
+
+  function toggleStar(id) {
+    const on = !stars.includes(id);
+    stars = on ? stars.concat(id) : stars.filter((x) => x !== id);
+    const saved = writeStore(KEY.star, stars);
+    drawStars();
+    toast(!saved ? 'この端末には保存できません。閉じると消えます' : on ? '⭐ お気に入りに追加しました' : 'お気に入りから外しました');
+  }
+
+  function drawStar(b) {
+    const on = stars.includes(b.dataset.star);
+    b.textContent = on ? '⭐' : '☆';
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    b.setAttribute('aria-label', 'お気に入り');
+  }
+  const drawStars = () => document.querySelectorAll('[data-star]').forEach(drawStar);
+
+  function starEl(f) {
+    const b = h('button', { type: 'button', class: 'star', 'data-star': f.id, on: { click: () => { toggleStar(f.id); if (section === 'star') renderList(); } } });
+    drawStar(b);
+    return b;
+  }
+
+  function drawSections() {
+    $('section-row').replaceChildren(...[['all', 'すべて'], ['star', '⭐ お気に入り'], ['hist', '🕐 最近見た']].map(([v, text]) => h('button', {
+      type: 'button', class: 'tab' + (section === v ? ' active' : ''), 'aria-pressed': String(section === v), on: { click: () => { section = v; drawSections(); renderList(); } },
+    }, text)));
+  }
+
+  /** 検索や絞り込みをしたら、お気に入り・最近見たから「すべて」に戻して結果を出す */
+  function showAll() {
+    if (section !== 'all') { section = 'all'; drawSections(); }
+    renderList();
+  }
+
+  function renderSection() {
+    more.disconnect();
+    const list = (section === 'star' ? stars : hist).map((id) => data.byId.get(id)).filter(Boolean);
+    $('count').textContent = list.length;
+    $('list').replaceChildren(...(list.length ? list.map(miniCard) : [h('div', { class: 'empty' }, ...(section === 'star'
+      ? ['⭐ お気に入りに登録した施設がありません', h('div', {}, '施設の ☆ を押すと登録できます')] : ['🕐 最近見た施設がありません']))]));
+  }
+
+  function miniCard(f) {
+    const last = f.timeline[f.timeline.length - 1];
+    return h('article', { class: 'card mini' },
+      h('div', { class: 'mini-icon', 'aria-hidden': 'true' }, { 介護付: '🏥', 住宅型: '🏠' }[f.type] || '🏡'),
+      h('div', { class: 'mini-body' },
+        h('h2', { class: 'card-name' + (f.closed ? ' dim' : '') }, h('button', { type: 'button', class: 'card-open', on: { click: () => openDetail(f.id) } }, f.name)),
+        h('div', { class: 'last-memo' }, (f.closed ? '⛔ 廃止｜' : '') + f.type + '｜' + (last ? '💬 ' + B.shortText(last.text) : f.address))),
+      starEl(f));
+  }
+
+  $('detail-star').addEventListener('click', () => { if (current) toggleStar(current.id); });
+
+  // ───── 施設の位置（施設の住所から、国土地理院の住所検索で調べる） ─────
+  // 一度調べた位置は、施設の ID と一緒にこの端末に覚える。住所が変わったら調べ直す
+
+  const GSI = 'https://msearch.gsi.go.jp/address-search/AddressSearch?q=';
+  const places = readStore(KEY.pos, (v) => !!v && typeof v === 'object' && !Array.isArray(v), {});
+  const notFound = new Set(); // この画面を開いているあいだに調べて、見つからなかった施設
+  let queue = [];
+  let locating = false;
+  let locateRound = 0;
+
+  /** 住所検索。見つからなければ null、つながらなければ例外 */
+  async function searchPlace(address) {
+    const r = await fetch(GSI + encodeURIComponent(address), { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error('http');
+    return B.firstPlace(await r.json());
+  }
+
+  function placeOf(f) {
+    const p = places[f.id];
+    return Array.isArray(p) && p[2] === B.mark(f.address) && typeof p[0] === 'number' && typeof p[1] === 'number' ? { lat: p[0], lng: p[1] } : null;
+  }
+  const missing = (list) => list.filter((f) => f.address && !placeOf(f) && !notFound.has(f.id));
+
+  function stopLocating() {
+    queue = [];
+    locateRound++;
+  }
+
+  /** list の施設の位置を順に調べる（負担をかけないよう、1件ずつ間をあける）。別の一覧を頼まれたら、そちらに切り替える */
+  async function locate(list) {
+    queue = missing(list);
+    if (locating) return;
+    const round = locateRound;
+    locating = true;
+    let fails = 0;
+    let n = 0;
+    while (queue.length && round === locateRound) {
+      const f = queue.shift();
+      if (placeOf(f)) continue;
+      try {
+        const p = await searchPlace(f.address);
+        if (round !== locateRound) break;
+        fails = 0;
+        if (p) {
+          places[f.id] = [p.lat, p.lng, B.mark(f.address)];
+          onLocated(f);
+        } else notFound.add(f.id);
+      } catch (_) {
+        if (++fails >= 3) {
+          queue = [];
+          toast('施設の位置を調べられません。通信の状態を確かめてください');
+        }
+      }
+      if (++n % 20 === 0) writeStore(KEY.pos, places);
+      drawProgress();
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    writeStore(KEY.pos, places);
+    locating = false;
+    if (round !== locateRound) {
+      if (queue.length) locate(queue.slice());
+      return;
+    }
+    onLocateEnd();
+  }
+
+  function drawProgress() {
+    drawMapCount();
+    if (origin) $('origin-from').textContent = '📍「' + origin.title + '」からの直線距離' + (queue.length ? '（あと' + queue.length + '件の位置を調べています）' : '');
+  }
+
+  function onLocateEnd() {
+    drawProgress();
+    if (view === 'map') fitPins(false);
+    if (origin && view === 'list' && section === 'all' && !current) renderList(true); // ここからは調べ直さない（調べられない施設で、終わらなくなるため）
+  }
+
+  // ───── 距離（入力された住所と、その位置は、メモリの中だけ） ─────
+
+  let origin = null;
+  let calcRound = 0;
+
+  function distOf(f) {
+    const p = origin && placeOf(f);
+    return p ? B.distanceKm(origin, p) : null;
+  }
+
+  function clearOrigin() {
+    calcRound++;
+    origin = null;
+    $('origin').value = '';
+    $('origin-from').textContent = '';
+    $('origin-calc').textContent = '📍 計算';
+    $('origin-calc').disabled = false;
+    if (sortMode === 'distance') { sortMode = 'name'; sortDir = 1; drawSorts(); }
+  }
+
+  function askOrigin() {
+    toggleFilter(true);
+    $('origin').focus();
+    toast('場所の住所を入れて「計算」を押してください');
+  }
+
+  async function calcDistance() {
+    const address = $('origin').value.trim();
+    if (!address) {
+      clearOrigin();
+      showAll();
+      toast('指定した場所をクリアしました');
+      return;
+    }
+    const round = ++calcRound;
+    $('origin-calc').disabled = true;
+    $('origin-calc').textContent = '計算中…';
+    let p = null;
+    let msg = '住所が見つかりませんでした';
+    try {
+      p = await searchPlace(address);
+    } catch (_) {
+      msg = '住所を調べられません。通信の状態を確かめてください';
+    }
+    if (round !== calcRound) return; // 待っているあいだに、クリアされたか画面が閉じられた
+    $('origin-calc').disabled = false;
+    $('origin-calc').textContent = '📍 計算';
+    if (!p) { toast(msg); return; }
+    origin = p;
+    sortMode = 'distance';
+    sortDir = 1;
+    drawSorts();
+    q.costMin = readCost('cost-min');
+    q.costMax = readCost('cost-max');
+    drawFilterButton();
+    toggleFilter(false);
+    showAll();
+    drawProgress();
+    toast('「' + p.title + '」から近い順に並べます');
+  }
+
+  $('origin-calc').addEventListener('click', calcDistance);
+  $('origin').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!$('origin-calc').disabled) calcDistance(); } });
+
+  // ───── 地図（部品の Leaflet は、初めて地図を開くときに読み込む） ─────
+
+  let view = 'list';
+  let map = null;
+  let mapPins = null;
+  let mapList = [];
+  let mapMoved = false; // 自分で地図を動かしたあとは、勝手に範囲を変えない
+  let leaflet = null;
+
+  function loadLeaflet() {
+    if (!leaflet) {
+      leaflet = new Promise((ok, ng) => {
+        document.head.append(h('link', { rel: 'stylesheet', href: 'vendor/leaflet/leaflet.css', integrity: 'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=' }));
+        document.head.append(h('script', { src: 'vendor/leaflet/leaflet.js', integrity: 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=', on: { load: ok, error: ng } }));
+      });
+      leaflet.catch(() => { leaflet = null; });
+    }
+    return leaflet;
+  }
+
+  function fitMapHeight() {
+    const top = $('map-view').getBoundingClientRect().top + window.scrollY;
+    $('map').style.height = Math.max(320, window.innerHeight - top) + 'px';
+    if (map) map.invalidateSize();
+  }
+
+  async function setView(v) {
+    view = v;
+    $('view-list').classList.toggle('active', v === 'list');
+    $('view-map').classList.toggle('active', v === 'map');
+    $('view-list').setAttribute('aria-pressed', String(v === 'list'));
+    $('view-map').setAttribute('aria-pressed', String(v === 'map'));
+    $('list-view').hidden = v !== 'list';
+    $('map-view').hidden = v !== 'map';
+    if (v === 'list') {
+      if (!origin) stopLocating();
+      renderList();
+      return;
+    }
+    window.scrollTo(0, 0);
+    fitMapHeight();
+    $('map-count').textContent = '地図を準備しています…';
+    try {
+      await loadLeaflet();
+    } catch (_) {
+      if (view === 'map') { setView('list'); toast('地図を読み込めません。通信の状態を確かめてください'); }
+      return;
+    }
+    if (!map) {
+      map = L.map('map', { center: [32.8, 130.7], zoom: 10 });
+      map.attributionControl.setPrefix(false);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors',
+        maxZoom: 18,
+        referrerPolicy: 'strict-origin-when-cross-origin', // OpenStreetMap の決まりで、使っているサイトの名前だけは伝える
+      }).addTo(map);
+      mapPins = L.featureGroup().addTo(map);
+      map.on('dragstart popupopen', () => { mapMoved = true; });
+    }
+    if (view === 'map' && session) drawMap(true);
+  }
+
+  /** 今の条件の施設を地図に出す。位置が分からない施設は、調べながら足していく */
+  function drawMap(fit) {
+    if (!map) return;
+    mapPins.clearLayers();
+    mapList = B.filter(data.list, q).filter((f) => f.address);
+    mapList.forEach(addPin);
+    if (fit) { mapMoved = false; fitPins(true); }
+    drawMapCount();
+    locate(mapList);
+  }
+
+  function addPin(f) {
+    const p = placeOf(f);
+    if (!p) return;
+    const icon = L.divIcon({ className: 'pin pin-' + (B.TYPES.indexOf(f.type) + 1), html: '', iconSize: [24, 24], iconAnchor: [12, 12], popupAnchor: [0, -8] });
+    L.marker([p.lat, p.lng], { icon: icon, title: f.name, alt: f.name }).bindPopup(() => {
+      const d = distOf(f);
+      return h('div', { class: 'pop' },
+        h('div', { class: 'pop-name' }, f.name),
+        h('div', { class: 'pop-sub' }, f.type + (f.ward ? '｜' + f.ward : '') + (f.closed ? '｜⛔ 廃止' : '')),
+        h('div', { class: 'pop-sub' }, B.costText(f, false) + '/月' + (d === null ? '' : '｜約' + d.toFixed(1) + 'km')),
+        h('button', { type: 'button', class: 'pop-open', on: { click: () => openDetail(f.id) } }, '詳細を見る →'));
+    }).addTo(mapPins);
+  }
+
+  function onLocated(f) {
+    if (view === 'map' && map && mapList.includes(f)) addPin(f);
+  }
+
+  function fitPins(now) {
+    if (!map || mapMoved || current || !mapPins.getLayers().length) return;
+    map.fitBounds(mapPins.getBounds().pad(0.1), { maxZoom: 15, animate: !now });
+  }
+
+  function drawMapCount() {
+    if (view !== 'map' || !map) return;
+    const rest = missing(mapList).length;
+    const lost = mapList.filter((f) => !placeOf(f) && notFound.has(f.id)).length;
+    $('map-count').textContent = mapPins.getLayers().length + '件表示中' + (rest && queue.length ? '（あと' + rest + '件の位置を調べています）' : rest + lost ? '（位置が分からない施設 ' + (rest + lost) + '件）' : '');
+  }
+
+  $('view-list').addEventListener('click', () => setView('list'));
+  $('view-map').addEventListener('click', () => { if (view !== 'map') setView('map'); });
+  window.addEventListener('resize', () => { if (view === 'map' && !$('screen-list').hidden) fitMapHeight(); });
+
   // ───── 詳細 ─────
 
   const row = (label, value) => h('div', { class: 'info-row' }, h('span', { class: 'info-label' }, label), h('span', { class: 'info-value' }, value || '―'));
   // 長い文の欄は、見出しの下に左詰めで出す
   const noteRow = (label, value) => h('div', { class: 'note-row' }, h('div', { class: 'info-label' }, label), h('div', { class: 'note-text' }, value));
-  const section = (title, updated, ...kids) => h('section', { class: 'section' },
+  const block = (title, updated, ...kids) => h('section', { class: 'section' },
     h('h2', { class: 'section-title' }, title, updated && h('small', {}, updated.slice(0, 10).replace(/-/g, '/') + ' 更新')), ...kids);
 
   function renderDetail(f) {
     $('detail-name').textContent = f.name;
     $('detail-type').replaceChildren(typeBadge(f.type));
+    $('detail-star').dataset.star = f.id;
+    drawStar($('detail-star'));
     const map = f.address && 'https://maps.google.com/?q=' + encodeURIComponent(f.address);
     const mapLink = (cls, ...kids) => h('a', { class: cls, href: map, target: '_blank', rel: 'noopener noreferrer' }, ...kids);
     const tel = B.telHref(f.tel);
     $('detail').replaceChildren(...[
       map && mapLink('map-link', h('div', { class: 'map-icon' }, '🗺️'), h('div', {}, f.address), h('small', {}, 'タップしてGoogle マップで開く')),
-      section('📋 基本情報', '',
+      block('📋 基本情報', '',
         row('施設ID', f.id), row('施設類型', f.type), row('行政区', f.ward), row('住所', f.address),
         row('電話番号', tel ? h('a', { class: 'link', href: 'tel:' + tel }, '📞 ' + f.tel) : f.tel === '-' ? '' : f.tel),
         f.closed && row('状態', h('span', { class: 'closed-badge' }, '⛔ 廃止'))),
-      !f.closed && section('🏠 空床状況', '', vacancyEl(f) || h('span', { class: 'muted' }, '―'), f.vacancyNote && h('div', { class: 'note' }, f.vacancyNote)),
-      !f.closed && section('💰 費用情報', f.costUpdated,
+      !f.closed && block('🏠 空床状況', '', vacancyEl(f) || h('span', { class: 'muted' }, '―'), f.vacancyNote && h('div', { class: 'note' }, f.vacancyNote)),
+      !f.closed && block('💰 費用情報', f.costUpdated,
         row('月額費用目安', B.costText(f, true)), f.nyukyoFee && row('入居費用', f.nyukyoFee), f.costNote && noteRow('信頼性・特記', f.costNote)),
-      !f.closed && section('🩺 ケア体制・医療ケア', f.careUpdated,
+      !f.closed && block('🩺 ケア体制・医療ケア', f.careUpdated,
         h('div', { class: 'care-grid' }, B.CARES.map((c) => {
           const s = B.careStatus(f.care[c]);
           return h('div', { class: 'care-item' }, h('span', { class: 'care-name' }, B.careLabel(c)), h('span', { class: 'care-status ' + s.cls }, s.text));
         })),
         f.careOtherNote && noteRow('その他', f.careOtherNote)),
-      section('💬 タイムライン（' + f.timeline.length + '件）', '',
+      block('💬 タイムライン（' + f.timeline.length + '件）', '',
         f.timeline.length ? f.timeline.slice().reverse().map(timelineEl) : h('div', { class: 'muted' }, 'まだ投稿がありません')),
     ].filter(Boolean));
     loadPhotos(f);
@@ -542,5 +901,7 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('viewer').hidden) closeViewer(); });
 
   drawFilters();
+  drawSections();
+  $('view-list').classList.add('active');
   window.addEventListener('load', start);
 })();
