@@ -393,6 +393,8 @@
   // ───── 詳細 ─────
 
   const row = (label, value) => h('div', { class: 'info-row' }, h('span', { class: 'info-label' }, label), h('span', { class: 'info-value' }, value || '―'));
+  // 長い文の欄は、見出しの下に左詰めで出す
+  const noteRow = (label, value) => h('div', { class: 'note-row' }, h('div', { class: 'info-label' }, label), h('div', { class: 'note-text' }, value));
   const section = (title, updated, ...kids) => h('section', { class: 'section' },
     h('h2', { class: 'section-title' }, title, updated && h('small', {}, updated.slice(0, 10).replace(/-/g, '/') + ' 更新')), ...kids);
 
@@ -402,23 +404,21 @@
     const map = f.address && 'https://maps.google.com/?q=' + encodeURIComponent(f.address);
     const mapLink = (cls, ...kids) => h('a', { class: cls, href: map, target: '_blank', rel: 'noopener noreferrer' }, ...kids);
     const tel = B.telHref(f.tel);
-    const photos = f.timeline.slice().reverse().flatMap((t) => t.photoIds);
     $('detail').replaceChildren(...[
       map && mapLink('map-link', h('div', { class: 'map-icon' }, '🗺️'), h('div', {}, f.address), h('small', {}, 'タップしてGoogle マップで開く')),
-      photos.length > 0 && h('div', { class: 'photo-strip' }, photos.map((id) => photoEl(id))),
       section('📋 基本情報', '',
         row('施設ID', f.id), row('施設類型', f.type), row('行政区', f.ward), row('住所', f.address),
         row('電話番号', tel ? h('a', { class: 'link', href: 'tel:' + tel }, '📞 ' + f.tel) : f.tel === '-' ? '' : f.tel),
         f.closed && row('状態', h('span', { class: 'closed-badge' }, '⛔ 廃止'))),
       !f.closed && section('🏠 空床状況', '', vacancyEl(f) || h('span', { class: 'muted' }, '―'), f.vacancyNote && h('div', { class: 'note' }, f.vacancyNote)),
       !f.closed && section('💰 費用情報', f.costUpdated,
-        row('月額費用目安', B.costText(f, true)), f.nyukyoFee && row('入居費用', f.nyukyoFee), f.costNote && row('信頼性・特記', f.costNote)),
+        row('月額費用目安', B.costText(f, true)), f.nyukyoFee && row('入居費用', f.nyukyoFee), f.costNote && noteRow('信頼性・特記', f.costNote)),
       !f.closed && section('🩺 ケア体制・医療ケア', f.careUpdated,
         h('div', { class: 'care-grid' }, B.CARES.map((c) => {
           const s = B.careStatus(f.care[c]);
           return h('div', { class: 'care-item' }, h('span', { class: 'care-name' }, B.careLabel(c)), h('span', { class: 'care-status ' + s.cls }, s.text));
         })),
-        f.careOtherNote && row('その他', f.careOtherNote)),
+        f.careOtherNote && noteRow('その他', f.careOtherNote)),
       section('💬 タイムライン（' + f.timeline.length + '件）', '',
         f.timeline.length ? f.timeline.slice().reverse().map(timelineEl) : h('div', { class: 'muted' }, 'まだ投稿がありません')),
     ].filter(Boolean));
