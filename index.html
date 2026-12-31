@@ -7,11 +7,11 @@
 <meta name="robots" content="noindex">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://static.worksmobile.net; style-src 'self'; img-src 'self' blob: data: https://tile.openstreetmap.org; connect-src https://script.google.com https://script.googleusercontent.com https://*.worksmobile.com https://*.worksmobile.net https://*.worksapis.com https://msearch.gsi.go.jp; frame-src https://*.worksmobile.com; base-uri 'none'; form-action 'none'">
 <title>Bridge・SW</title>
-<link rel="stylesheet" href="style.css?v=7b2">
+<link rel="stylesheet" href="style.css?v=7c1">
 <script charset="utf-8" src="https://static.worksmobile.net/static/wm/woff/edge/3.7.4/sdk.js"></script>
-<script src="config.js?v=7b2" defer></script>
-<script src="logic.js?v=7b2" defer></script>
-<script src="app.js?v=7b2" defer></script>
+<script src="config.js?v=7c1" defer></script>
+<script src="logic.js?v=7c1" defer></script>
+<script src="app.js?v=7c1" defer></script>
 </head>
 <body>
 <!-- 入れ物だけのページ。施設のデータ・職員名・合言葉は置かない（ログインのあとで GAS から受け取る） -->
@@ -74,6 +74,7 @@
       <div id="result-sort"><div id="sort-row" class="tab-group"></div><p id="origin-from" class="origin-note" role="status"></p></div>
     </div>
     <div id="list" class="list-content"></div>
+    <div class="add-row"><button id="add-facility" class="btn-link" type="button">＋ 新しい施設を登録する</button></div>
     </div>
     <div id="map-view" class="map-view" hidden>
       <div id="map-count" class="map-count" role="status"></div>
@@ -91,9 +92,36 @@
     <div id="detail" class="detail-content"></div>
   </main>
 
+  <button id="fab" class="fab" type="button" hidden>✏️ 投稿する</button>
+
+  <div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+    <div class="sheet-panel">
+      <header class="sheet-head">
+        <h2 id="sheet-title" class="sheet-title"></h2>
+        <button id="sheet-close" class="back-btn" type="button" aria-label="閉じる">✕</button>
+      </header>
+      <div id="sheet-body" class="sheet-body"></div>
+      <div class="sheet-foot">
+        <p id="sheet-note" class="sheet-note" role="alert"></p>
+        <button id="sheet-ok" class="btn-main" type="button"></button>
+      </div>
+    </div>
+  </div>
+
   <div id="viewer" class="viewer" role="dialog" aria-modal="true" aria-label="写真" hidden>
     <button id="viewer-close" class="viewer-close" type="button" aria-label="閉じる">✕</button>
     <div id="viewer-body" class="viewer-body"></div>
+    <button id="viewer-del" class="viewer-del" type="button" hidden>🗑 この写真を外す</button>
+  </div>
+
+  <div id="ask" class="ask" role="alertdialog" aria-modal="true" aria-labelledby="ask-text" hidden>
+    <div class="ask-panel">
+      <p id="ask-text" class="ask-text"></p>
+      <div class="filter-actions">
+        <button id="ask-no" class="btn-sub" type="button"></button>
+        <button id="ask-yes" class="btn-main" type="button"></button>
+      </div>
+    </div>
   </div>
 
   <div id="toast" class="toast" role="status"></div>

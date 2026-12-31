@@ -9,9 +9,9 @@
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
 body { font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
-button, input { font: inherit; color: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
-button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
 .phone-frame { max-width: 480px; margin: 0 auto; min-height: 100vh; }
 .muted { color: var(--muted); font-size: 13px; }
 
@@ -187,3 +187,53 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
 .pop-name { font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
 .pop-sub { font-size: 11px; color: var(--text2); margin-top: 2px; }
 .pop-open { background: none; border: none; color: var(--accent); font-size: 13px; font-weight: 600; padding: 8px 0 2px; }
+
+/* 書く */
+body.locked { overflow: hidden; }
+.btn-link { background: none; border: none; color: var(--accent); font-size: 13px; font-weight: 600; padding: 10px; }
+.btn-link.danger { color: var(--warn); }
+.add-row { text-align: center; padding: 0 12px 96px; margin-top: -32px; }
+.detail-content { padding-bottom: 96px; }
+.detail-act { margin: 8px 12px; }
+.detail-act .btn-main { width: 100%; }
+.act-row { margin: 4px 0 0 -10px; }
+.fab { position: fixed; right: max(16px, calc(50vw - 224px)); bottom: 20px; z-index: 200; padding: 13px 20px; border: none; border-radius: 28px; background: var(--accent); color: #fff; font-size: 14px; font-weight: 700; box-shadow: 0 3px 10px rgba(0,0,0,.25); }
+.sheet { position: fixed; inset: 0; z-index: 300; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; }
+.sheet-panel { width: 100%; max-width: 480px; max-height: 94%; background: var(--surface); border-radius: 18px 18px 0 0; display: flex; flex-direction: column; }
+.sheet-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.sheet-title { flex: 1; min-width: 0; font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.sheet-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px 20px; }
+.sheet-foot { padding: 10px 16px 16px; border-top: 1px solid var(--border); }
+.sheet-foot .btn-main { width: 100%; }
+.sheet-note { font-size: 12px; line-height: 1.6; color: var(--warn); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sheet-note:not(:empty) { margin-bottom: 8px; }
+.field { display: block; margin-top: 14px; }
+.field-name { display: block; font-size: 12px; font-weight: 700; color: var(--text2); margin-bottom: 5px; }
+.field-box { width: 100%; padding: 9px 11px; border: 1.5px solid var(--border); border-radius: 10px; font-size: 16px; background: var(--surface2); }
+textarea.field-box { min-height: 76px; line-height: 1.6; resize: vertical; display: block; }
+textarea.field-box.tall { min-height: 150px; }
+.field-count { display: block; font-size: 11px; color: var(--muted); text-align: right; margin-top: 3px; }
+.field-count.over { color: var(--warn); font-weight: 700; }
+.field-hint { font-size: 11px; line-height: 1.6; color: var(--muted); margin-top: 6px; }
+.group-title { font-size: 13px; font-weight: 700; color: var(--accent); margin-top: 22px; padding-bottom: 4px; border-bottom: 1.5px solid var(--border); }
+.care-edit { padding: 7px 0; border-bottom: 1px solid var(--border); }
+.care-edit label { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
+.care-edit select { width: 130px; padding: 6px 8px; border: 1.5px solid var(--border); border-radius: 8px; font-size: 16px; background: var(--surface2); }
+.preset { border-color: var(--accent-light) !important; background: var(--accent-pale) !important; }
+.evidence { font-size: 11px; line-height: 1.6; color: var(--text2); margin-top: 4px; overflow-wrap: anywhere; }
+.picked { display: flex; align-items: center; gap: 8px; margin-top: 14px; padding: 9px 12px; background: var(--accent-pale); border-radius: 10px; font-size: 13px; font-weight: 700; }
+.picked span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pick-list { margin-top: 6px; max-height: 210px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; }
+.pick { display: block; width: 100%; text-align: left; background: none; border: none; border-bottom: 1px solid var(--border); padding: 9px 12px; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.pick small, .pick-more { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+.pick-more { padding: 9px 12px; }
+.shots { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.shot { position: relative; width: 72px; height: 72px; }
+.shot img { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; border: 1px solid var(--border); display: block; }
+.shot button { position: absolute; top: -8px; right: -8px; width: 28px; height: 28px; border-radius: 50%; border: 2px solid #fff; background: var(--warn); color: #fff; font-size: 12px; line-height: 1; }
+.btn-photo { margin-top: 14px; width: 100%; padding: 11px; border: 1.5px dashed var(--accent-light); border-radius: 10px; background: var(--accent-pale); color: var(--accent); font-size: 13px; font-weight: 600; }
+.btn-photo:disabled { opacity: .5; }
+.viewer-del { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); padding: 10px 18px; border-radius: 24px; border: none; background: rgba(255,255,255,.92); color: var(--warn); font-size: 13px; font-weight: 700; }
+.ask { position: fixed; inset: 0; z-index: 450; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.ask-panel { width: 100%; max-width: 380px; max-height: 90%; overflow-y: auto; background: var(--surface); border-radius: 16px; padding: 20px 18px 16px; }
+.ask-text { font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -163,13 +163,40 @@
     return /^0[0-9-]{8,13}$/.test(t) ? t : '';
   }
 
+  /** 円の欄に入れた文字を数にする。空なら ''、数でない・大きすぎるなら null（全角の数字と「,」「円」は受ける） */
+  function yen(v) {
+    const t = str(v).trim().replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[,，円\s]/g, '');
+    if (!t) return '';
+    return /^\d{1,8}$/.test(t) && Number(t) <= 10000000 ? Number(t) : null;
+  }
+
+  /** 入力された電話番号を半角の数字とハイフンにする。ほかの文字があれば null */
+  function telText(v) {
+    const t = str(v).trim().replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[−－ー‐―]/g, '-').replace(/\s/g, '');
+    return /^[0-9-]{0,20}$/.test(t) ? t : null;
+  }
+
+  /** 住所から熊本市の行政区を推し量る。分からなければ '' */
+  const guessWard = (a) => (str(a).match(/熊本市(東|西|南|北|中央)区/) || ['', ''])[1];
+
+  /** 似ている施設（名前が同じか含む・住所か電話が同じ）。二重の登録を防ぐために見せる */
+  function similar(list, name, address, tel) {
+    const n = norm(name).trim();
+    return list.filter((f) => {
+      if (f.closed) return false;
+      const m = norm(f.name).trim();
+      if (n && m && (m === n || (n.length >= 3 && m.length >= 3 && (m.indexOf(n) >= 0 || n.indexOf(m) >= 0)))) return true;
+      return (!!address && norm(f.address).trim() === norm(address).trim()) || (!!tel && telText(f.tel) === tel);
+    });
+  }
+
   /** カードに出す短い文（【…】の見出しを外し、40字まで） */
   function shortText(s) {
     const t = str(s).replace(/【.*?】/g, '').replace(/\s+/g, ' ').trim();
     return t.length > 40 ? Array.from(t).slice(0, 40).join('') + '…' : t;
   }
 
-  const api = { TYPES, WARDS, CARES, careLabel, norm, normDate, daysSince, build, filter, sort, costText, vacancyBadge, careStatus, telHref, shortText, distanceKm, firstPlace, mark };
+  const api = { TYPES, WARDS, CARES, careLabel, norm, normDate, daysSince, build, filter, sort, costText, vacancyBadge, careStatus, telHref, shortText, distanceKm, firstPlace, mark, VACANCY, yen, telText, guessWard, similar };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BridgeLogic = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);

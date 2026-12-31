@@ -1,9 +1,10 @@
-// Bridge：画面の動き（見る画面：ログイン・一覧・検索・並べ替え・詳細・写真・地図・距離・お気に入り・最近見た）
+// Bridge：画面の動き（見る：ログイン・一覧・検索・並べ替え・詳細・写真・地図・距離・お気に入り・最近見た／書く：投稿・編集・登録・廃止と復活・チラシの解析）
 // ・表から来た文字は、必ず textContent で入れる（HTML として組み立てない）
 // ・通行証・施設のデータ・写真は、このページのメモリにだけ置く（端末に保存しない。閉じれば消える）
 // ・距離のために入力された住所と、その位置は、どこにも保存しない（端末にも、GAS にも送らない）
 // ・端末に保存するのは、お気に入りと最近見た施設の ID、施設の位置だけ
-// ・送っている間は、同じ操作をもう一度受けない
+// ・送っている間は、同じ操作をもう一度受けない。通信が切れてやり直しても、同じ番号で送るので二重に書かれない
+// ・書いている途中の文と写真も、このページのメモリにだけ置く
 'use strict';
 (function () {
   const C = window.BRIDGE_CONFIG;
@@ -13,6 +14,7 @@
   const PAGE = 60; // 一覧は60件ずつ描く
 
   let session = null;
+  let isAdmin = false; // ボタンを出すかどうかだけに使う（できるかどうかは GAS が決める）
   let expiresAt = 0;
   let data = { list: [], byId: new Map() };
   let current = null; // 表示中の施設
@@ -62,6 +64,8 @@
   /** 使えなくなったとき：持っているデータと写真をすべて消してから、入口の画面に戻す */
   function shut(text, btn) {
     session = null;
+    isAdmin = false;
+    resetWrite();
     data = { list: [], byId: new Map() };
     current = null;
     clearOrigin();
@@ -84,6 +88,10 @@
     rate_limited: '回数が多すぎます。少し待ってからやり直してください',
     not_configured: 'サーバーの設定が終わっていません。管理者に連絡してください',
     server_error: 'サーバーで問題が起きました。少し待ってからやり直してください',
+    bad_request: '受け付けられない内容がありました。入力を確かめてください',
+    not_owner: '消せるのは、投稿した本人か管理者だけです',
+    not_found: '見つかりません。ほかの人が消したか、変えたかもしれません',
+    photo_outside: '前のアプリの写真がついているため、ここからは消せません。管理者に連絡してください',
   };
   const errText = (r) => {
     if (r && r.status === 'pending') return '登録待ちです。管理者の許可を待ってください';
@@ -114,7 +122,8 @@
     if (!r || !r.ok || typeof r.session !== 'string') return r || { ok: false };
     session = r.session;
     expiresAt = r.expiresAt;
-    $('role').textContent = r.role === 'admin' ? '管理者' : '一般';
+    isAdmin = r.role === 'admin';
+    $('role').textContent = isAdmin ? '管理者' : '一般';
     return null;
   }
 
@@ -170,13 +179,21 @@
     }
   }
 
-  /** 一覧を読み込む。できたら true。使えないときは画面を閉じて false */
-  async function load() {
+  let loadNo = 0;
+  /** 一覧を受け取って data を入れ替える。続けて頼んだときは、最後に頼んだ分だけを使う。返すのは GAS の答え */
+  async function fetchData() {
+    const no = ++loadNo;
     const r = await call({ action: 'bootstrap' });
-    if (r && r.ok && Array.isArray(r.facilities) && Array.isArray(r.timeline)) {
-      data = B.build(r);
-      return true;
-    }
+    if (!r || !r.ok) return r || { ok: false };
+    if (!Array.isArray(r.facilities) || !Array.isArray(r.timeline)) return { ok: false };
+    if (no === loadNo && session) data = B.build(r);
+    return r;
+  }
+
+  /** 最初の読み込み。できたら true。使えないときは画面を閉じて false */
+  async function load() {
+    const r = await fetchData();
+    if (r.ok) return true;
     if (session) shut(errText(r));
     return false;
   }
@@ -188,10 +205,9 @@
     $('reload').disabled = true;
     toast('最新の情報を読み込んでいます…');
     try {
-      const r = await call({ action: 'bootstrap' });
-      if (r && r.ok && Array.isArray(r.facilities) && Array.isArray(r.timeline)) {
-        data = B.build(r);
-        renderList();
+      const r = await fetchData();
+      if (r.ok) {
+        redraw();
         toast('最新の情報になりました');
       } else if (session) toast(errText(r));
     } catch (_) {
@@ -199,6 +215,29 @@
     }
     $('reload').disabled = false;
     loading = false;
+  }
+
+  /** data が新しくなったあと、今の画面（詳細か一覧）を出し直す。見ていた場所は変えない */
+  let listOld = false; // 詳細を見ているあいだに data が変わり、一覧が古いままか
+  function redraw() {
+    if (!session) return;
+    const y = window.scrollY;
+    if (current) {
+      listOld = true;
+      const f = data.byId.get(current.id);
+      if (!f) return;
+      current = f;
+      renderDetail(f);
+    } else {
+      redrawList();
+    }
+    window.scrollTo(0, y);
+  }
+  function redrawList() {
+    listOld = false;
+    const n = drawn;
+    renderList();
+    if (view !== 'map' && section === 'all') while (drawn < n && drawn < shown.length) drawMore();
   }
 
   // 期限を過ぎたまま画面に戻ってきたら、取り直す（許可が外れていれば、ここで閉じる）
@@ -225,6 +264,7 @@
     $('gate').hidden = true;
     $('screen-detail').hidden = true;
     $('screen-list').hidden = false;
+    $('fab').hidden = false;
     renderList();
     if (view === 'map') fitMapHeight();
   }
@@ -247,6 +287,7 @@
   // 一覧のどこまで見ていたかは、自分で戻す（ブラウザ任せだと、詳細の先頭の位置に戻されてしまう）
   history.scrollRestoration = 'manual';
   window.addEventListener('popstate', () => {
+    if (backInWrite()) return;
     if (!$('viewer').hidden) { closeViewer(); if (current) history.pushState({ detail: true }, ''); return; }
     if (!current) return;
     current = null;
@@ -254,6 +295,8 @@
     $('screen-detail').hidden = true;
     $('screen-list').hidden = false;
     if (view === 'map') fitMapHeight();
+    if (listOld) redrawList();
+    else if (view === 'map') { /* 地図はそのまま */ }
     else if (section !== 'all') renderList();
     else drawStars();
     window.scrollTo(0, listScroll);
@@ -768,7 +811,8 @@
       block('📋 基本情報', '',
         row('施設ID', f.id), row('施設類型', f.type), row('行政区', f.ward), row('住所', f.address),
         row('電話番号', tel ? h('a', { class: 'link', href: 'tel:' + tel }, '📞 ' + f.tel) : f.tel === '-' ? '' : f.tel),
-        f.closed && row('状態', h('span', { class: 'closed-badge' }, '⛔ 廃止'))),
+        f.closed && row('状態', h('span', { class: 'closed-badge' }, '⛔ 廃止')),
+        h('div', { class: 'act-row' }, h('button', { type: 'button', class: 'btn-link' + (f.closed ? '' : ' danger'), id: 'status-btn', on: { click: () => openStatus(f) } }, f.closed ? '♻️ 施設を復活させる' : '🚫 施設を廃止にする'))),
       !f.closed && block('🏠 空床状況', '', vacancyEl(f) || h('span', { class: 'muted' }, '―'), f.vacancyNote && h('div', { class: 'note' }, f.vacancyNote)),
       !f.closed && block('💰 費用情報', f.costUpdated,
         row('月額費用目安', B.costText(f, true)), f.nyukyoFee && row('入居費用', f.nyukyoFee), f.costNote && noteRow('信頼性・特記', f.costNote)),
@@ -778,6 +822,7 @@
           return h('div', { class: 'care-item' }, h('span', { class: 'care-name' }, B.careLabel(c)), h('span', { class: 'care-status ' + s.cls }, s.text));
         })),
         f.careOtherNote && noteRow('その他', f.careOtherNote)),
+      !f.closed && h('div', { class: 'detail-act' }, h('button', { type: 'button', class: 'btn-main', id: 'edit-btn', on: { click: () => openEdit(f) } }, '✏️ 施設情報を更新する')),
       block('💬 タイムライン（' + f.timeline.length + '件）', '',
         f.timeline.length ? f.timeline.slice().reverse().map(timelineEl) : h('div', { class: 'muted' }, 'まだ投稿がありません')),
     ].filter(Boolean));
@@ -790,7 +835,8 @@
       h('div', { class: 'tl-body' },
         h('div', { class: 'tl-meta' }, h('span', { class: 'tl-author' }, t.author), h('span', { class: 'tl-date' }, t.date)),
         h('div', { class: 'tl-text' }, t.text),
-        t.photoIds.length > 0 && h('div', { class: 'tl-photos' }, t.photoIds.map((id) => photoEl(id)))));
+        t.photoIds.length > 0 && h('div', { class: 'tl-photos' }, t.photoIds.map((id) => photoEl(id, t))),
+        canTouch(t) && h('div', { class: 'act-row' }, h('button', { type: 'button', class: 'btn-link danger', 'data-del': t.id, on: { click: () => deletePost(t) } }, '🗑 投稿を消す'))));
   }
 
   // ───── 写真（GAS から受け取った中身だけで出す。ドライブの URL は使わない） ─────
@@ -813,8 +859,8 @@
   }
 
   /** 写真の枠。中身は届いてから入れる */
-  function photoEl(id) {
-    const b = h('button', { type: 'button', class: 'photo', 'data-photo': id, 'aria-label': '写真を大きく見る', disabled: true, on: { click: () => ((photos.get(id) || {}).small ? openViewer(id) : loadPhotos(current)) } }, '📷');
+  function photoEl(id, t) {
+    const b = h('button', { type: 'button', class: 'photo', 'data-photo': id, 'aria-label': '写真を大きく見る', disabled: true, on: { click: () => ((photos.get(id) || {}).small ? openViewer(id, t) : loadPhotos(current)) } }, '📷');
     fillPhoto(b);
     return b;
   }
@@ -873,9 +919,12 @@
   }
 
   let viewing = '';
-  async function openViewer(id) {
+  let viewPost = null; // 拡大している写真の投稿
+  async function openViewer(id, t) {
     if (viewing) return;
     viewing = id;
+    viewPost = t;
+    $('viewer-del').hidden = !canTouch(t);
     const p = photos.get(id);
     const img = h('img', { src: p.large || p.small, alt: '投稿の写真（拡大）' });
     $('viewer-body').replaceChildren(img);
@@ -894,11 +943,590 @@
 
   function closeViewer() {
     viewing = '';
+    viewPost = null;
     $('viewer').hidden = true;
     $('viewer-body').replaceChildren();
   }
-  $('viewer').addEventListener('click', (e) => { if (e.target.tagName !== 'IMG') closeViewer(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('viewer').hidden) closeViewer(); });
+  $('viewer').addEventListener('click', (e) => { if (e.target.tagName !== 'IMG' && e.target !== $('viewer-del')) closeViewer(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.isComposing) return;
+    if (askDone) askDone(false);
+    else if (sheet) tryClose();
+    else if (!$('viewer').hidden) closeViewer();
+  });
+
+  // ───── 書く：共通の部品（下から出る入力の画面・確認の画面・送り方） ─────
+
+  let sheet = null; // 出している入力の画面 {key, title, okText, body, submit, dirty, unsure}
+  let sending = false; // 書き込みを送っている間
+  let leaving = null; // 自分で閉じているところか（履歴を1つ戻すのを待っている）
+  let askDone = null;
+  // 送れたか分からないまま閉じた入力。このページを開いているあいだだけ、メモリに残す
+  const drafts = new Map();
+
+  const newReqId = () => (crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join(''));
+  const canTouch = (t) => !!t && !!t.id && (t.mine || isAdmin);
+  const note = (msg) => { $('sheet-note').textContent = msg || ''; };
+
+  function drawSheetButtons() {
+    if (!sheet) return;
+    $('sheet-ok').disabled = sending || !!sheet.busy;
+    $('sheet-ok').textContent = sheet.busy || (sending ? '送っています…' : sheet.okText);
+    $('sheet-body').inert = sending; // 送っている間は、入力を変えられない
+  }
+
+  function openSheet(s) {
+    if (sheet || sending || askDone || !session) return;
+    const kept = drafts.get(s.key);
+    drafts.delete(s.key);
+    sheet = kept || s;
+    settle();
+    $('sheet-title').textContent = sheet.title;
+    $('sheet-body').replaceChildren(sheet.body);
+    note(kept ? '前に送れたか分からなかった入力です。このまま送れば、二重にはなりません。' : '');
+    drawSheetButtons();
+    $('sheet').hidden = false;
+    $('sheet-body').scrollTop = 0;
+    document.body.classList.add('locked');
+    history.pushState({ sheet: true }, '');
+  }
+
+  function dropSheet() {
+    sheet = null;
+    settle();
+    $('sheet').hidden = true;
+    $('sheet-body').replaceChildren();
+    $('sheet-body').inert = false;
+    note('');
+    document.body.classList.remove('locked');
+  }
+
+  /** 入力の画面を閉じる（履歴も1つ戻す）。閉じ終わるまで待てる */
+  function closeSheet() {
+    if (!sheet || leaving) return Promise.resolve();
+    return new Promise((done) => { leaving = done; history.back(); });
+  }
+
+  /** 閉じるボタン・端末の「戻る」・Esc。入力があれば確かめる */
+  async function tryClose() {
+    if (!sheet || leaving || askDone) return;
+    if (sending) { toast('送っています。終わるまでお待ちください'); return; }
+    const s = sheet;
+    if (s.unsure) {
+      drafts.set(s.key, s);
+      toast('入力を残しました。もう一度開くと、続きから送れます');
+    } else if (s.dirty() && !(await ask('入力した内容を消して閉じますか？', '消して閉じる', '続ける'))) return;
+    if (sheet === s) await closeSheet();
+  }
+
+  /** 端末の「戻る」が押されたとき。書く画面で受けたら true */
+  function backInWrite() {
+    if (askDone) { history.pushState({}, ''); askDone(false); return true; }
+    if (!sheet) return false;
+    if (leaving) {
+      const done = leaving;
+      leaving = null;
+      dropSheet();
+      done();
+    } else {
+      history.pushState({ sheet: true }, '');
+      tryClose();
+    }
+    return true;
+  }
+
+  /** 確認の画面。「はい」なら true */
+  function ask(text, yes, no) {
+    if (askDone) return Promise.resolve(false);
+    settle();
+    $('ask-text').textContent = text;
+    $('ask-yes').textContent = yes;
+    $('ask-no').textContent = no;
+    $('ask').hidden = false;
+    $('ask-no').focus();
+    return new Promise((done) => {
+      askDone = (v) => { askDone = null; $('ask').hidden = true; settle(); done(v); };
+    });
+  }
+
+  /** 画面を閉じるとき（利用停止など）：入力も確認もすべて消す */
+  function resetWrite() {
+    drafts.clear();
+    if (askDone) askDone(false);
+    leaving = null;
+    if (sheet) dropSheet();
+    $('fab').hidden = true;
+  }
+
+  $('ask-yes').addEventListener('click', () => { if (askDone) askDone(true); });
+  $('ask-no').addEventListener('click', () => { if (askDone) askDone(false); });
+  $('sheet-close').addEventListener('click', tryClose);
+  $('sheet-ok').addEventListener('click', () => { if (sheet && !sending && !sheet.busy && !askDone && !leaving) { note(''); sheet.submit(); } });
+  window.addEventListener('beforeunload', (e) => { if (sending || (sheet && (sheet.unsure || sheet.dirty()))) e.preventDefault(); });
+
+  const LOST = '送れたかどうか分かりません。通信の状態を確かめて、もう一度押してください。二重にはなりません。';
+
+  /** 書き込みを送る。送っている間は、ほかの書き込みを受けない。答えが来なければ {lost: true} */
+  async function write(body) {
+    if (sending) return null;
+    sending = true;
+    drawSheetButtons();
+    let r;
+    try {
+      r = (await call(body)) || { ok: false };
+    } catch (_) {
+      r = { ok: false, lost: true };
+    }
+    sending = false;
+    drawSheetButtons();
+    return session ? r : null; // 送っている間に使えなくなっていたら、何も続けない
+  }
+
+  /** 入力の画面から送る。だめだったときは画面に残し、理由を出して null */
+  async function submit(s, body) {
+    const r = await write(body);
+    if (!r || sheet !== s) return null;
+    if (r.ok) { s.unsure = false; return r; }
+    // 答えが来なかったときと、サーバーが途中で止まったときは、書けているかもしれない
+    if (r.lost || r.error === 'server_error') s.unsure = true;
+    if (r.error === 'no_change') return r;
+    note(r.lost ? LOST : errText(r));
+    return null;
+  }
+
+  /** 書いたあと、一覧を受け取り直して画面に出す */
+  async function refresh(done) {
+    toast(done + '（表示を新しくしています…）');
+    try {
+      const r = await fetchData();
+      if (r.ok) { redraw(); toast(done); return true; }
+      if (session) toast(done + '。ただし、表示を新しくできませんでした');
+    } catch (_) {
+      toast(done + '。ただし、つながらないため表示は前のままです');
+    }
+    return false;
+  }
+
+  // ───── 書く：入力の部品 ─────
+
+  const field = (name, el, ...more) => h('label', { class: 'field' }, h('span', { class: 'field-name' }, name), el, ...more);
+
+  /** 文字の欄。上限を超えても勝手に切らず、数を出して知らせる */
+  function textField(name, value, max, opt) {
+    const o = opt || {};
+    const el = h(o.line ? 'input' : 'textarea', { class: 'field-box' + (o.tall ? ' tall' : ''), type: o.line && 'text', placeholder: o.hint, autocomplete: 'off', inputmode: o.mode, name: o.name });
+    el.value = value || '';
+    const count = h('span', { class: 'field-count' });
+    const read = () => el.value.trim();
+    const draw = () => {
+      const n = read().length;
+      count.textContent = n > max * 0.8 || o.tall ? n.toLocaleString() + ' / ' + max.toLocaleString() + '文字' : '';
+      count.classList.toggle('over', n > max);
+    };
+    el.addEventListener('input', draw);
+    draw();
+    return {
+      el: el, node: field(name, el, count), read: read,
+      error: () => (read().length > max ? '「' + name + '」が長すぎます（' + read().length.toLocaleString() + '文字。' + max.toLocaleString() + '文字まで）' : ''),
+      set: (v) => { el.value = v; el.classList.add('preset'); draw(); },
+    };
+  }
+
+  /** 1つだけ選ぶ欄 */
+  function choice(name, list, value) {
+    let now = value;
+    const box = h('div', { class: 'filter-tags', role: 'group', 'aria-label': name });
+    const draw = () => box.replaceChildren(...list.map(([v, text]) => h('button', {
+      type: 'button', class: 'tag' + (v === now ? ' active' : ''), 'aria-pressed': String(v === now), on: { click: () => { now = v; draw(); if (api.changed) api.changed(); } },
+    }, text)));
+    const api = { node: h('div', { class: 'field' }, h('span', { class: 'field-name' }, name), box), read: () => now };
+    draw();
+    return api;
+  }
+
+  /** 写真を選ぶボタン。選んだファイルを fn に渡す */
+  function photoButton(text, many, fn) {
+    const input = h('input', { type: 'file', accept: 'image/*', multiple: many, hidden: true });
+    input.addEventListener('change', () => {
+      const files = [...input.files];
+      input.value = ''; // 同じ写真を続けて選べるように
+      if (files.length) fn(files);
+    });
+    return [h('button', { type: 'button', class: 'btn-photo', on: { click: () => input.click() } }, text), input];
+  }
+
+  const LARGE = [1600, 1572864]; // 長い辺（px）と大きさの上限（GAS と同じ）
+  const SMALL = [480, 204800];
+
+  /**
+   * 選ばれた写真を、大きい版と小さい版の JPEG（base64）に描き直す。描き直すので、撮影場所などの情報は入らない。
+   * 写真として読めなければ例外
+   */
+  async function toJpeg(file) {
+    if (!/^image\//.test(file.type) || /svg/.test(file.type)) throw new Error('type');
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const make = ([side, max]) => {
+        let q = 0.85;
+        for (let len = side; len >= 100;) {
+          const k = Math.min(1, len / Math.max(img.naturalWidth, img.naturalHeight));
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(img.naturalWidth * k));
+          c.height = Math.max(1, Math.round(img.naturalHeight * k));
+          const g = c.getContext('2d');
+          g.fillStyle = '#fff'; // 透けた所は白にする
+          g.fillRect(0, 0, c.width, c.height);
+          g.drawImage(img, 0, 0, c.width, c.height);
+          const d = c.toDataURL('image/jpeg', q);
+          if (!d.startsWith('data:image/jpeg;base64,')) throw new Error('canvas');
+          const b64 = d.slice(23);
+          if (b64.length * 0.75 <= max) return b64;
+          if (q > 0.6) q -= 0.1; else len = Math.round(len * 0.8);
+        }
+        throw new Error('size');
+      };
+      return { large: make(LARGE), small: make(SMALL) };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  // ───── 書く：投稿 ─────
+
+  const TEXT_MAX = 2000;
+  const PHOTO_MAX = 6;
+
+  /** f が無ければ、施設を選ぶところから。carry は、施設の登録から戻ってきたときの書きかけ */
+  function openPost(f, carry) {
+    let target = f || null;
+    let reqId = newReqId();
+    const shots = carry ? carry.shots : [];
+    const text = textField('内容', carry ? carry.text : '', TEXT_MAX, { tall: true, name: 'post-text', hint: '例：○月○日 見学。2階の個室に空きあり' });
+    const place = h('div', {});
+    const thumbs = h('div', { class: 'shots' });
+    const [pickBtn, pickInput] = photoButton('📷 写真を足す（' + PHOTO_MAX + '枚まで）', true, addShots);
+
+    function drawPlace() {
+      if (f) { place.replaceChildren(h('div', { class: 'picked' }, h('span', {}, '🏥 ' + f.name))); return; }
+      if (target) {
+        place.replaceChildren(h('div', { class: 'picked' }, h('span', {}, '🏥 ' + target.name), h('button', { type: 'button', class: 'btn-link', on: { click: () => { target = null; drawPlace(); } } }, '変更')));
+        return;
+      }
+      const find = h('input', { class: 'field-box', type: 'text', placeholder: '施設名か住所で探す', autocomplete: 'off', maxlength: '100', name: 'post-find' });
+      const list = h('div', { class: 'pick-list' });
+      const draw = () => {
+        const hit = B.filter(data.list, { keyword: find.value, type: 'all', wards: [], cares: [], costMin: null, costMax: null });
+        list.replaceChildren(...hit.slice(0, 30).map((x) => h('button', { type: 'button', class: 'pick', on: { click: () => { target = x; drawPlace(); } } }, x.name, h('small', {}, x.type + '｜' + x.address))));
+        if (hit.length > 30) list.append(h('div', { class: 'pick-more' }, 'ほか' + (hit.length - 30) + '件。続けて入力すると絞れます'));
+        if (!hit.length) list.append(h('div', { class: 'pick-more' }, '見つかりません'), h('button', { type: 'button', class: 'pick', on: { click: toAdd } }, '＋ この施設を新しく登録する'));
+        async function toAdd() {
+          const keep = { text: text.el.value, shots: shots };
+          const name = find.value.trim();
+          await closeSheet();
+          openAdd(name, keep);
+        }
+      };
+      find.addEventListener('input', draw);
+      place.replaceChildren(field('施設', find), list);
+      draw();
+    }
+
+    function drawShots() {
+      thumbs.replaceChildren(...shots.map((s, i) => h('div', { class: 'shot' },
+        h('img', { src: 'data:image/jpeg;base64,' + s.small, alt: '足した写真' + (i + 1) }),
+        h('button', { type: 'button', 'aria-label': '写真' + (i + 1) + 'を外す', on: { click: () => { shots.splice(i, 1); drawShots(); } } }, '✕'))));
+      pickBtn.disabled = shots.length >= PHOTO_MAX || !!s.busy;
+    }
+
+    async function addShots(files) {
+      if (s.busy) return;
+      s.busy = '写真を準備しています…';
+      pickBtn.disabled = true;
+      drawSheetButtons();
+      let bad = 0;
+      let over = 0;
+      for (const file of files) {
+        if (shots.length >= PHOTO_MAX) { over++; continue; }
+        try { shots.push(await toJpeg(file)); } catch (_) { bad++; }
+      }
+      s.busy = '';
+      drawShots();
+      drawSheetButtons();
+      if (sheet === s) note([bad && '写真として読めないファイルが' + bad + '件ありました（足していません）', over && '写真は' + PHOTO_MAX + '枚までです（' + over + '枚は足していません）'].filter(Boolean).join('\n'));
+    }
+
+    async function send() {
+      if (!target) { note('施設を選んでください'); return; }
+      if (!text.read()) { note('内容を入力してください'); text.el.focus(); return; }
+      if (text.error()) { note(text.error()); return; }
+      const body = { action: 'postTimeline', reqId: reqId, facilityId: target.id, text: text.read() };
+      if (shots.length) {
+        body.photos = shots.map((x) => x.large);
+        body.smalls = shots.map((x) => x.small);
+      }
+      const r = await submit(s, body);
+      if (!r) return;
+      if (r.again && r.same === false && (await ask('直す前の内容が、もう投稿されています。\n直した内容を、別の投稿としても送りますか？', '別の投稿として送る', '送らない'))) {
+        reqId = newReqId();
+        send();
+        return;
+      }
+      await closeSheet();
+      refresh(r.again ? '✅ 前に送った分が、もう投稿されています' : '✅ 投稿しました');
+    }
+
+    const s = {
+      key: 'post:' + (f ? f.id : ''), title: '💬 タイムラインに投稿', okText: '投稿する', submit: send,
+      dirty: () => !!text.read() || shots.length > 0,
+      body: h('div', {}, place, text.node, pickBtn, pickInput, thumbs, h('p', { class: 'field-hint' }, '写真は、チラシなど公開されている資料だけにしてください。')),
+    };
+    drawPlace();
+    drawShots();
+    openSheet(s);
+  }
+
+  // ───── 書く：投稿・写真を消す ─────
+
+  /** 消したあと。答えが来なければ、受け取り直した一覧で確かめる */
+  async function afterDelete(r, gone, done) {
+    if (!r) return;
+    if (r.ok || r.error === 'not_found') { await refresh(done); return; }
+    if (!r.lost) { toast(errText(r)); return; }
+    toast('消せたかどうかを確かめています…');
+    try {
+      const x = await fetchData();
+      if (!x.ok) { if (session) toast(errText(x)); return; }
+      redraw();
+      toast(gone() ? done : '消せませんでした。もう一度押してください');
+    } catch (_) {
+      toast('つながりません。通信の状態を確かめて、もう一度押してください');
+    }
+  }
+  const findPost = (id) => data.list.reduce((a, f) => a || f.timeline.find((t) => t.id === id), null);
+
+  async function deletePost(t) {
+    if (sending || sheet || askDone) return;
+    if (!(await ask('この投稿を消しますか？' + (t.photoIds.length ? '（写真' + t.photoIds.length + '枚も消えます）' : '') + '\n\n「' + B.shortText(t.text) + '」', '消す', 'やめる'))) return;
+    toast('消しています…');
+    await afterDelete(await write({ action: 'deletePost', postId: t.id }), () => !findPost(t.id), '🗑 投稿を消しました');
+  }
+
+  $('viewer-del').addEventListener('click', async () => {
+    const id = viewing;
+    const t = viewPost;
+    if (!id || !canTouch(t) || sending || askDone) return;
+    if (!(await ask('この写真を外しますか？\n（投稿の文は残ります）', '外す', 'やめる')) || viewing !== id) return;
+    closeViewer();
+    toast('写真を外しています…');
+    await afterDelete(await write({ action: 'deletePhoto', postId: t.id, photoId: id }), () => !((findPost(t.id) || { photoIds: [] }).photoIds.includes(id)), '🗑 写真を外しました');
+  });
+
+  // ───── 書く：施設の情報（編集と登録で同じ欄を使う） ─────
+
+  const VAC_NAME = Object.fromEntries(Object.entries(B.VACANCY).map(([name, code]) => [code, name]));
+  const VAC_TEXT = { 空きあり: '✅ 空きあり', 近日空き予定: '⏳ 近日空き予定', 満床: '❌ 満床' };
+  const CARE_OPTS = ['', '〇', '要相談', '×', 'その他'];
+
+  function infoForm(f) {
+    const old = f || { care: {} };
+    const vac0 = VAC_NAME[old.vacancy] || '';
+    // 一度入れた空床状況は、空には戻せない（GAS の決まり）
+    const vacancy = choice('空床状況', (vac0 ? [] : [['', '未入力']]).concat(Object.entries(VAC_TEXT)), vac0);
+    let checked = false;
+    const today = h('button', { type: 'button', class: 'tag', 'aria-pressed': 'false', on: { click: () => { checked = !checked; drawToday(); } } });
+    function drawToday() {
+      today.textContent = checked ? '✅ 今日確認したことにします' : '🔄 今日も同じと確認した';
+      today.classList.toggle('active', checked);
+      today.setAttribute('aria-pressed', String(checked));
+    }
+    drawToday();
+    const t = {
+      vacancyNote: textField('空床メモ', old.vacancyNote, 500, { line: true, name: 'vacancyNote', hint: '例：○月ごろ空き予定' }),
+      nyukyoFee: textField('入居時費用', old.nyukyoFee, 500, { line: true, name: 'nyukyoFee', hint: '例：敷金 20万円' }),
+      costNote: textField('費用の信頼性・特記事項', old.costNote, 500, { name: 'costNote', hint: '例：○年○月 施設長に電話で確認' }),
+      careOtherNote: textField('ケア体制「その他」の内容', old.careOtherNote, 500, { name: 'careOtherNote', hint: '例：酸素は夜間のみ対応' }),
+    };
+    const n = {
+      costMin: textField('月額下限（円）', old.costMin ? String(old.costMin) : '', 20, { line: true, mode: 'numeric', name: 'costMin', hint: '例：100000' }),
+      costMax: textField('月額上限（円）', old.costMax ? String(old.costMax) : '', 20, { line: true, mode: 'numeric', name: 'costMax', hint: '例：180000' }),
+    };
+    const care = {};
+    const why = {};
+    const careRows = B.CARES.map((c) => {
+      const now = old.care[c] || '';
+      const opts = c === '24時間看護師' ? ['', '〇', '要相談', '×', '24H常駐', '日中常駐', 'その他'] : CARE_OPTS.slice();
+      if (!opts.includes(now)) opts.push(now); // 決まりにない値が入っていても、消さずに残す
+      const el = h('select', { name: 'care-' + c }, opts.map((v) => h('option', { value: v }, v || '―')));
+      el.value = now;
+      care[c] = el;
+      why[c] = h('div', { class: 'evidence' });
+      return h('div', { class: 'care-edit' }, h('label', {}, B.careLabel(c), el), why[c]);
+    });
+
+    /** 前と違う項目だけを {fields} で返す。おかしな所があれば {error} */
+    function read() {
+      const out = {};
+      if (vacancy.read() !== vac0) out.vacancy = vacancy.read();
+      if (checked) out.vacancyReconfirmed = true;
+      for (const k in t) {
+        if (t[k].error()) return { error: t[k].error() };
+        if (t[k].read() !== (old[k] || '').trim()) out[k] = t[k].read();
+      }
+      const yen = {};
+      for (const k in n) {
+        yen[k] = B.yen(n[k].read());
+        if (yen[k] === null) return { error: '月額は、1,000万円までの数字で入力してください' };
+        if (yen[k] !== (old[k] || '')) out[k] = yen[k];
+      }
+      if (yen.costMin !== '' && yen.costMax !== '' && yen.costMin > yen.costMax) return { error: '月額の下限が、上限より大きくなっています' };
+      const cares = {};
+      B.CARES.forEach((c) => { if (care[c].value !== (old.care[c] || '')) cares[c] = care[c].value; });
+      if (Object.keys(cares).length) out.care = cares;
+      return { fields: out };
+    }
+
+    /** チラシの読み取り結果を下書きとして入れる。前からあるメモは消さず、後ろに足す */
+    function preset(d) {
+      const add = (x, s) => { if (s) x.set(x.read() ? x.read() + '\n' + s : s); };
+      if (d.nyukyoFee) t.nyukyoFee.set(d.nyukyoFee);
+      if (typeof d.costMin === 'number') n.costMin.set(String(d.costMin));
+      if (typeof d.costMax === 'number') n.costMax.set(String(d.costMax));
+      add(t.costNote, d.costBasis && '[AI解析] ' + d.costBasis);
+      add(t.careOtherNote, d.careOtherNote);
+      B.CARES.forEach((c) => {
+        const v = d.care && d.care[c];
+        if (v && [...care[c].options].some((o) => o.value === v)) { care[c].value = v; care[c].classList.add('preset'); }
+        why[c].textContent = d.evidence && d.evidence[c] ? '🤖 ' + d.evidence[c] : '';
+      });
+    }
+
+    return {
+      read: read, preset: preset,
+      dirty: () => { const r = read(); return !!r.error || Object.keys(r.fields).length > 0; },
+      nodes: [
+        h('h3', { class: 'group-title' }, '🏠 空床状況'), vacancy.node, vac0 && h('div', { class: 'field' }, today), t.vacancyNote.node,
+        h('h3', { class: 'group-title' }, '💰 費用'), t.nyukyoFee.node, n.costMin.node, n.costMax.node, t.costNote.node,
+        h('h3', { class: 'group-title' }, '🩺 ケア体制・医療ケア'), careRows, t.careOtherNote.node].flat().filter(Boolean),
+    };
+  }
+
+  function openEdit(f) {
+    const form = infoForm(f);
+    const [aiBtn, aiInput] = photoButton('📷 チラシから自動入力', false, analyze);
+
+    async function analyze(files) {
+      if (sending || s.busy) return;
+      s.busy = 'チラシを読み取っています…';
+      aiBtn.disabled = true;
+      note('');
+      drawSheetButtons();
+      let msg = '';
+      let shot = null;
+      try { shot = await toJpeg(files[0]); } catch (_) { msg = '写真として読めないファイルです。別の写真で試してください'; }
+      if (shot && sheet === s) {
+        const r = await write({ action: 'analyzePhoto', photo: shot.large });
+        if (!r) return;
+        if (r.ok && r.draft) {
+          form.preset(r.draft);
+          const a = B.norm(r.draft.name).trim();
+          const b = B.norm(f.name).trim();
+          msg = (a && !a.includes(b) && !b.includes(a) ? '⚠️ チラシの施設名は「' + r.draft.name + '」です。この施設のチラシか確かめてください。\n' : '') + '読み取った内容を下書きに入れました。まだ保存していません。確かめてから保存してください。';
+        } else msg = r.lost ? 'つながりません。もう一度試すか、手で入力してください' : r.error === 'server_error' ? '読み取れませんでした。少し待ってからやり直すか、手で入力してください' : errText(r);
+      }
+      s.busy = '';
+      aiBtn.disabled = false;
+      drawSheetButtons();
+      if (sheet === s) note(msg);
+    }
+
+    async function send() {
+      const x = form.read();
+      if (x.error) { note(x.error); return; }
+      if (!Object.keys(x.fields).length) { note('変わったところがありません'); return; }
+      if (!(await submit(s, { action: 'updateFacility', facilityId: f.id, fields: x.fields }))) return;
+      await closeSheet();
+      refresh('✅ 施設情報を更新しました');
+    }
+
+    const s = {
+      key: 'edit:' + f.id, title: '✏️ ' + f.name, okText: '保存する', submit: send, dirty: form.dirty,
+      body: h('div', {}, aiBtn, aiInput, h('p', { class: 'field-hint' }, '写真は AI（Gemini）が読み取ります。個人の情報が写っていないチラシだけを選んでください。'), form.nodes),
+    };
+    openSheet(s);
+  }
+
+  // ───── 書く：施設の登録 ─────
+
+  /** carry があれば、登録のあとで、書きかけの投稿に戻る */
+  function openAdd(name0, carry) {
+    const reqId = newReqId();
+    const name = textField('施設名（必須）', name0, 100, { line: true, name: 'new-name' });
+    const type = choice('施設類型（必須）', B.TYPES.map((x) => [x, x]), '');
+    const address = textField('住所（必須）', '', 200, { line: true, name: 'new-address', hint: '例：熊本市中央区○○1-2-3' });
+    const ward = h('select', { class: 'field-box', name: 'new-ward' }, h('option', { value: '' }, '―（熊本市の外・不明）'), ['中央', '東', '西', '南', '北'].map((w) => h('option', { value: w }, w + '区')));
+    address.el.addEventListener('input', () => { const w = B.guessWard(address.read()); if (w) ward.value = w; });
+    const tel = textField('電話番号', '', 40, { line: true, mode: 'tel', name: 'new-tel', hint: '例：096-000-0000' });
+    const form = infoForm(null);
+
+    async function send() {
+      const n = name.read();
+      const a = address.read();
+      const t = B.telText(tel.read());
+      const lack = [!n && '施設名', !type.read() && '施設類型', !a && '住所'].filter(Boolean);
+      const x = form.read();
+      const bad = lack.length ? lack.join('・') + 'を入力してください' : name.error() || address.error() || (t === null ? '電話番号は、数字とハイフンで20文字までにしてください' : '') || x.error;
+      if (bad) { note(bad); return; }
+      const like = s.unsure ? [] : B.similar(data.list, n, a, t);
+      if (like.length) {
+        const text = like.slice(0, 5).map((f) => '・' + f.name + '（' + f.type + '｜' + f.address + '）').join('\n') + (like.length > 5 ? '\n…ほか' + (like.length - 5) + '件' : '');
+        if (!(await ask('似ている施設があります。\n\n' + text + '\n\n別の施設として登録しますか？', '登録する', '戻る')) || sheet !== s) return;
+      }
+      const r = await submit(s, { action: 'addFacility', reqId: reqId, name: n, type: type.read(), address: a, ward: ward.value, tel: t, fields: x.fields });
+      if (!r) return;
+      await closeSheet();
+      const done = r.again ? (r.same === false ? '✅ 直す前の内容で、もう登録されています（' + r.facilityId + '）。詳細の画面で確かめてください' : '✅ 前に送った分が、もう登録されています（' + r.facilityId + '）') : '✅ 登録しました（' + r.facilityId + '）';
+      const ok = await refresh(done);
+      const f = ok && data.byId.get(r.facilityId);
+      if (!f || current || sheet) return;
+      openDetail(f.id);
+      if (carry) openPost(f, carry);
+    }
+
+    const s = {
+      key: 'add', title: '🏥 新しい施設を登録', okText: '登録する', submit: send,
+      dirty: () => !!(name.read() || address.read() || tel.read() || type.read()) || form.dirty() || !!(carry && (carry.text.trim() || carry.shots.length)),
+      body: h('div', {}, name.node, type.node, address.node, field('行政区（熊本市内だけ）', ward), tel.node, form.nodes),
+    };
+    openSheet(s);
+  }
+
+  // ───── 書く：廃止と復活 ─────
+
+  function openStatus(f) {
+    const to = f.closed ? 'active' : 'closed';
+    const word = f.closed ? '復活' : '廃止';
+    const reason = textField(word + 'の理由（必須）', '', 200, { name: 'reason', hint: f.closed ? '例：廃止は誤りと確認した' : '例：閉鎖を電話で確認した' });
+    async function send() {
+      if (!reason.read()) { note('理由を入力してください'); reason.el.focus(); return; }
+      if (reason.error()) { note(reason.error()); return; }
+      const r = await submit(s, { action: 'setFacilityStatus', facilityId: f.id, status: to, reason: reason.read() });
+      if (!r) return;
+      await closeSheet();
+      refresh(r.ok ? (f.closed ? '♻️ 復活しました' : '🚫 廃止にしました') : 'もう' + word + 'になっています');
+    }
+    const s = {
+      key: 'status:' + f.id, title: (f.closed ? '♻️ ' : '🚫 ') + f.name + 'を' + word, okText: word + (f.closed ? 'させる' : 'にする'), submit: send, dirty: () => !!reason.read(),
+      body: h('div', {}, h('p', { class: 'field-hint' }, f.closed ? '一覧と地図に、また表示されます。' : '一覧と地図に出なくなります（「廃止施設」で見られます。あとで復活できます）。'), reason.node,
+        h('p', { class: 'field-hint' }, '理由は「引き継ぎメモ」に残ります。だれがいつ行ったかも記録されます。')),
+    };
+    openSheet(s);
+  }
+
+  $('fab').addEventListener('click', () => { if ($('viewer').hidden) openPost(current); });
+  $('add-facility').addEventListener('click', () => openAdd(q.keyword.trim()));
 
   drawFilters();
   drawSections();
