@@ -287,9 +287,13 @@
   // 一覧のどこまで見ていたかは、自分で戻す（ブラウザ任せだと、詳細の先頭の位置に戻されてしまう）
   history.scrollRestoration = 'manual';
   window.addEventListener('popstate', () => {
+    if (swallowBack()) return;
     if (backInWrite()) return;
     if (!$('viewer').hidden) { closeViewer(); if (current) history.pushState({ detail: true }, ''); return; }
-    if (!current) return;
+    if (current) leaveDetail();
+  });
+  /** 詳細を閉じて、一覧の見ていた場所に戻す（履歴は、呼ぶ側で1つ戻す） */
+  function leaveDetail() {
     current = null;
     settle();
     $('screen-detail').hidden = true;
@@ -300,8 +304,86 @@
     else if (section !== 'all') renderList();
     else drawStars();
     window.scrollTo(0, listScroll);
-  });
+  }
   $('back').addEventListener('click', () => { settle(); history.back(); });
+
+  // ───── スワイプで戻る（左端から右へ。「戻る」ボタンと同じ動き） ─────
+
+  const EDGE = 24; // ここより左から始めたときだけ
+  const SWIPE_MIN = 70; // 右へこれだけ動かして離したら戻る
+  const SWIPE_TWICE_MS = 700; // この間に端末の「戻る」も来たら、重なったものとみなす
+  let swipe = null; // 追っている指 {id, x, y, max, locked}
+  let swipedUntil = 0;
+  let swipeBack = 0; // スワイプで詳細を閉じたあと、履歴を1つ戻すまでの待ち
+
+  const canSwipe = () => !askDone && !leaving && !!session && !!(sheet || current) && performance.now() >= settleUntil;
+  /** 横に送れる列の上か（その列の横送りを優先する） */
+  function inSideScroll(el) {
+    for (; el && el !== document.body; el = el.parentElement) {
+      if (el.scrollWidth > el.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
+    }
+    return false;
+  }
+  function selecting() {
+    const s = window.getSelection();
+    if (s && !s.isCollapsed) return true;
+    const a = document.activeElement;
+    return !!a && /^(TEXTAREA|INPUT)$/.test(a.tagName) && a.selectionStart !== a.selectionEnd;
+  }
+
+  function onSwipeMove(e) {
+    if (!swipe) return;
+    if (e.touches.length !== 1 || e.touches[0].identifier !== swipe.id) { endSwipe(); return; }
+    const dx = e.touches[0].clientX - swipe.x;
+    const dy = Math.abs(e.touches[0].clientY - swipe.y);
+    if (!swipe.locked) {
+      if (Math.max(Math.abs(dx), dy) < 8) return;
+      if (dx < dy * 2) { endSwipe(); return; } // 縦・斜め・左向きは、スワイプとみなさない
+      swipe.locked = true;
+    }
+    swipe.max = Math.max(swipe.max, dx);
+    if (e.cancelable) e.preventDefault(); // 横に滑らせている間は、縦に送らない・ブラウザの「戻る」も動かさない
+  }
+  function endSwipe() {
+    swipe = null;
+    document.removeEventListener('touchmove', onSwipeMove);
+  }
+
+  document.addEventListener('touchstart', (e) => {
+    endSwipe();
+    const t = e.touches[0];
+    if (e.touches.length !== 1 || t.clientX > EDGE || !canSwipe() || selecting() || inSideScroll(e.target)) return;
+    if (window.visualViewport && visualViewport.scale > 1.01) return; // 拡大して動かしているとき
+    swipe = { id: t.identifier, x: t.clientX, y: t.clientY, max: 0, locked: false };
+    document.addEventListener('touchmove', onSwipeMove, { passive: false });
+  }, { passive: true });
+  document.addEventListener('touchcancel', endSwipe);
+  document.addEventListener('touchend', (e) => {
+    const w = swipe;
+    endSwipe();
+    if (!w || !w.locked || !canSwipe() || selecting()) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - w.x;
+    // 途中で指を戻したとき・大きく縦にずれたときは、やめたとみなす
+    if (dx < SWIPE_MIN || dx < w.max - 20 || Math.abs(t.clientY - w.y) > dx / 2) return;
+    swipedUntil = performance.now() + SWIPE_TWICE_MS;
+    if (sheet) { settle(); tryClose(); }
+    else if (!$('viewer').hidden) { settle(); closeViewer(); }
+    else {
+      // 画面は先に戻し、履歴は少し待ってから戻す。その間に端末の「戻る」が来ていれば、それで1つ戻ったことにする
+      leaveDetail();
+      swipeBack = setTimeout(() => { swipeBack = 0; history.back(); }, 400);
+    }
+  });
+
+  /** 端末の「戻る」が来たとき。スワイプと重なった2つ目なら、なかったことにして true */
+  function swallowBack() {
+    endSwipe(); // 指が触れている間に端末が戻したら、離したときにもう一度は戻さない
+    if (swipeBack) { clearTimeout(swipeBack); swipeBack = 0; return true; }
+    if (leaving || performance.now() >= swipedUntil || !(sheet || current)) return false;
+    history.pushState({}, '');
+    return true;
+  }
 
   // ───── 一覧 ─────
 
